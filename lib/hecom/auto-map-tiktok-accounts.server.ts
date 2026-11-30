@@ -157,6 +157,35 @@ export function findNameMismatches(
   return out;
 }
 
+/**
+ * Quita las cuentas suspendidas/cerradas en TikTok: no gastan ni se pueden renombrar,
+ * así que el aviso solo sería ruido (caso Jarek Pereira 30.0, suspendida permanente).
+ * Si TikTok no responde, se deja la lista igual.
+ */
+async function dropSuspended(list: NameMismatch[]): Promise<NameMismatch[]> {
+  if (list.length === 0) return list;
+  const dead = new Set<string>();
+  try {
+    for (let i = 0; i < list.length; i += 100) {
+      const ids = list.slice(i, i + 100).map((m) => m.advertiserId);
+      const qs = `advertiser_ids=${encodeURIComponent(JSON.stringify(ids))}&fields=${encodeURIComponent(JSON.stringify(["advertiser_id", "status"]))}`;
+      const res = await fetch(`${API}/advertiser/info/?${qs}`, {
+        headers: { "Access-Token": serverEnv.tiktokAccessToken.trim() },
+        cache: "no-store",
+      });
+      const text = (await res.text()).replace(/"advertiser_id":(\d+)/g, '"advertiser_id":"$1"');
+      const j = JSON.parse(text) as { code: number; data?: { list?: Array<{ advertiser_id: string; status?: string }> } };
+      if (j.code !== 0) return list;
+      for (const a of j.data?.list ?? []) {
+        if (a.status === "STATUS_LIMIT" || a.status === "STATUS_DISABLE") dead.add(String(a.advertiser_id));
+      }
+    }
+  } catch {
+    return list;
+  }
+  return list.filter((m) => !dead.has(m.advertiserId));
+}
+
 async function listBcAccounts(bm: string, bc: string): Promise<Array<{ id: string; name: string; bm: string }>> {
   const out: Array<{ id: string; name: string; bm: string }> = [];
   const token = serverEnv.tiktokAccessToken.trim();
@@ -231,7 +260,7 @@ export async function autoMapTikTokAccounts(opts: { commit: boolean }): Promise<
     unlinked: unlinked.length,
     linked: [],
     ambiguous: [],
-    mismatched: findNameMismatches(accounts, links, clientes, skipIds, aliases),
+    mismatched: await dropSuspended(findNameMismatches(accounts, links, clientes, skipIds, aliases)),
     errors: [],
   };
   const newByCliente = new Map<string, Array<{ advertiserId: string; name: string }>>();
