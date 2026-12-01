@@ -11,6 +11,7 @@ import {
   isTikTokBcFundingEnabled,
   transferBcFundsToAdvertiser,
 } from "@/lib/integrations/tiktok/bc-finance.server";
+import { TikTokTransferOutCappedError } from "@/lib/integrations/tiktok/transfer-out-cap";
 import { resolveFundingBcForAdvertiser } from "@/lib/payments/resolve-funding-bc.server";
 import {
   confirmDepositInLedger,
@@ -323,14 +324,34 @@ export async function reclaimFromAdAccountWithTikTok(
         tiktokRequestId = decreased.tiktokRequestId;
         path = "budget_decrease";
       } else {
-        const transfer = await transferBcFundsToAdvertiser({
-          organizationId: input.organizationId,
-          bcId,
-          advertiserId,
-          cashAmount,
-          requestId: `bc:reclaim:${idempotencyKey}`,
-          transferType: "REFUND",
-        });
+        const refund = (cents: number, requestId: string) =>
+          transferBcFundsToAdvertiser({
+            organizationId: input.organizationId,
+            bcId,
+            advertiserId,
+            cashAmount: usdCentsToTikTokCashAmount(cents),
+            requestId,
+            transferType: "REFUND",
+          });
+        let transfer: Awaited<ReturnType<typeof refund>>;
+        try {
+          transfer = await refund(reclaimCents, `bc:reclaim:${idempotencyKey}`);
+        } catch (refundErr) {
+          // Cuenta publicando: TikTok retiene una parte para los anuncios en curso
+          // y dice cuánto sí deja sacar. Se saca ese máximo (una sola vez).
+          const capCents =
+            refundErr instanceof TikTokTransferOutCappedError
+              ? refundErr.maxTransferableCents
+              : 0;
+          if (capCents <= 0 || capCents >= reclaimCents) throw refundErr;
+          console.warn("[payments/reclaim] tiktok_capped_retry", {
+            adAccountId: account.id,
+            requestedCents: reclaimCents,
+            capCents,
+          });
+          reclaimCents = capCents;
+          transfer = await refund(reclaimCents, `bc:reclaim:${idempotencyKey}:cap${capCents}`);
+        }
         tiktokRequestId = transfer.tiktokRequestId;
         path = "cash_deduct";
       }

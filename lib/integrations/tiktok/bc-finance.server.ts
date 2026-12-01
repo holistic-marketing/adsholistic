@@ -1,6 +1,10 @@
 ﻿import { serverEnv } from "@/lib/env/env.server";
 import { HECOM_BM_BUCKET_TO_BC } from "@/lib/hecom/bm-bucket.shared";
 import { getTikTokConnection } from "@/lib/integrations/tiktok/client.server";
+import {
+  parseTikTokMaxTransferOutCents,
+  TikTokTransferOutCappedError,
+} from "@/lib/integrations/tiktok/transfer-out-cap";
 
 interface TikTokApiResponse<T> {
   code?: number;
@@ -531,6 +535,12 @@ export async function transferBcFundsToAdvertiser(
       tokenFp,
       rawKeys: json && typeof json === "object" ? Object.keys(json) : [],
     });
+    // Cuenta publicando: TikTok solo deja sacar una parte; el que llama decide si reintenta.
+    const maxOutCents =
+      transferType === "REFUND" ? parseTikTokMaxTransferOutCents(detail) : null;
+    if (maxOutCents != null) {
+      throw new TikTokTransferOutCappedError(maxOutCents);
+    }
     throw new Error(
       formatTransferError({
         code: json.code ?? null,

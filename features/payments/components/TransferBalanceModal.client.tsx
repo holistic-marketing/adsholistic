@@ -53,7 +53,9 @@ interface TransferResponse {
 
 function friendlyTransferError(raw: string, fallback: string): string {
   const text = raw.trim();
-  if (text.length <= 280 && !/\| bc=/.test(text)) return text;
+  // Los errores de TikTok ya traducidos + la nota de "saldo no modificado"
+  // pasan de 280; lo técnico se filtra por "| bc=".
+  if (text.length <= 420 && !/\| bc=/.test(text)) return text;
   if (/cartera holistic/i.test(text)) return text;
   return fallback;
 }
