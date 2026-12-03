@@ -20,7 +20,10 @@ const widgetConfig = {
 };
 
 /** El tamaño del widget es fijo en Whaticket (380×565); se agranda con CSS desde la esquina inferior derecha. */
-const widgetScaleCss = "#wtt-widget-iframe{transform:scale(1.25)!important;transform-origin:bottom right!important}";
+const widgetScaleCss =
+  "#wtt-widget-iframe{transform-origin:bottom right!important}" +
+  "@media (min-width:768px){#wtt-widget-iframe{transform:scale(1.2)!important}}" +
+  "@media (min-width:768px) and (min-height:900px){#wtt-widget-iframe{transform:scale(1.45)!important}}";
 
 export function WhaticketChat() {
   return (
