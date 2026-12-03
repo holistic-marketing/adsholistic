@@ -13,6 +13,7 @@ import { NsxReferral } from "./components/NsxReferral";
 import { NsxGallery } from "./components/NsxGallery";
 import { NsxCta } from "./components/NsxCta";
 import { NsxFooter } from "./components/NsxFooter";
+import { WhaticketChat } from "./components/WhaticketChat";
 import { getLandingCopy } from "./i18n/landing-copy";
 import { landingLocaleHtmlLang, type LandingLocale } from "./i18n/landing-locale";
 
@@ -52,6 +53,7 @@ export function LandingPage({ locale }: { locale: LandingLocale }) {
         <NsxCta copy={copy.cta} />
       </main>
       <NsxFooter copy={copy.footer} />
+      <WhaticketChat />
     </div>
   );
 }
