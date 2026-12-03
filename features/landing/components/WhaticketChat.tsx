@@ -9,7 +9,7 @@ const widgetConfig = {
   token:
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJjb21wYW55SWQiOiIzZTZlOWRmZC00NDljLTQ2ODctYjZmNy1iODk5MzM3MGRkZmQiLCJjb25uZWN0aW9uSWQiOiI3ODdiMzM1YS0wMjEzLTRkNzItODdmMC0xYWU4MWQ1ZmRmYzAiLCJpYXQiOjE3OTYzMDcwMzJ9.rlRuUvEBlYFhFTwXs3XswZtwrdWfP5lN2gwrYMQBBDk",
   title: "Holistic Marketing",
-  iconUrl: "https://www.adsholistic.com/icon-512.png",
+  iconUrl: "https://www.adsholistic.com/brand/chat-icon-h.png",
   position: "right",
   toggleButtonEnabled: true,
   chatColor: "#f97316",
