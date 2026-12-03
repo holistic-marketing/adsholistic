@@ -20,7 +20,7 @@ const contentSecurityPolicy = [
     ...clerkCspHosts.styles,
   ].join(" "),
   [
-    "img-src 'self' data: blob: https://cdn.simpleicons.org https://images.unsplash.com https://*.supabase.co https://*.tiktokcdn.com https://*.tiktok.com https://*.ibyteimg.com https://*.byteimg.com https://*.whaticket.com",
+    "img-src 'self' data: blob: https://cdn.simpleicons.org https://images.unsplash.com https://*.supabase.co https://*.tiktokcdn.com https://*.tiktok.com https://*.ibyteimg.com https://*.byteimg.com https://*.whaticket.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
     ...clerkCspHosts.images,
   ].join(" "),
   [
@@ -28,7 +28,7 @@ const contentSecurityPolicy = [
   ].join(" "),
   ["font-src 'self' data:", ...clerkCspHosts.fonts].join(" "),
   [
-    "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.whaticket.com wss://*.whaticket.com https://*.wtk.chat wss://*.wtk.chat",
+    "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.whaticket.com wss://*.whaticket.com https://*.wtk.chat wss://*.wtk.chat https://cdn.jsdelivr.net",
     ...clerkCspHosts.connect,
   ].join(" "),
   [
