@@ -9,6 +9,7 @@ import {
   rejectManualVoucherPayment,
 } from "@/lib/payments/review-manual-payment.server";
 import { mergeJsonMetadata } from "@/lib/types/json";
+import { REFUNDS_DISABLED, REFUNDS_DISABLED_MESSAGE } from "@/lib/payments/refunds-disabled";
 
 type ActionScope = {
   organizationId?: string | null;
@@ -86,6 +87,7 @@ export async function rejectManualPaymentAction(formData: FormData) {
 }
 
 export async function approveRefundAction(formData: FormData) {
+  if (REFUNDS_DISABLED) throw new Error(REFUNDS_DISABLED_MESSAGE);
   const actor = await requireAdmin();
   const id = getString(formData, "id");
   const notes = getOptionalString(formData, "notes");

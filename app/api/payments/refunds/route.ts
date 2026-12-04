@@ -5,6 +5,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createNotificationBestEffort } from "@/lib/notifications/create-notification.server";
+import { REFUNDS_DISABLED, REFUNDS_DISABLED_MESSAGE } from "@/lib/payments/refunds-disabled";
 
 interface WalletSnapshot {
   walletId: string;
@@ -58,6 +59,9 @@ async function resolveWalletSnapshot(organizationId: string): Promise<WalletSnap
 }
 
 export async function POST(request: Request) {
+  if (REFUNDS_DISABLED) {
+    return NextResponse.json({ error: REFUNDS_DISABLED_MESSAGE }, { status: 403 });
+  }
   const session = await getSession();
   if (!session) {
     return NextResponse.json({ error: "No autenticado." }, { status: 401 });
