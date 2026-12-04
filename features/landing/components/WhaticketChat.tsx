@@ -9,7 +9,7 @@ const widgetConfig = {
   token:
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJjb21wYW55SWQiOiIzZTZlOWRmZC00NDljLTQ2ODctYjZmNy1iODk5MzM3MGRkZmQiLCJjb25uZWN0aW9uSWQiOiI3ODdiMzM1YS0wMjEzLTRkNzItODdmMC0xYWU4MWQ1ZmRmYzAiLCJpYXQiOjE3OTYzMDcwMzJ9.rlRuUvEBlYFhFTwXs3XswZtwrdWfP5lN2gwrYMQBBDk",
   title: "Holistic Marketing",
-  iconUrl: "https://www.adsholistic.com/brand/chat-icon-h.png",
+  iconUrl: "https://www.adsholistic.com/brand/chat-icon-h.png?v=2",
   position: "right",
   toggleButtonEnabled: true,
   chatColor: "#f97316",
@@ -22,8 +22,8 @@ const widgetConfig = {
 /** El tamaño del widget es fijo en Whaticket (380×565); se agranda con CSS desde la esquina inferior derecha. */
 const widgetScaleCss =
   "#wtt-widget-iframe{transform-origin:bottom right!important}" +
-  "@media (min-width:768px){#wtt-widget-iframe{transform:scale(1.2)!important}}" +
-  "@media (min-width:768px) and (min-height:900px){#wtt-widget-iframe{transform:scale(1.45)!important}}";
+  "@media (min-width:768px){#wtt-widget-iframe{transform:scale(1.4)!important}}" +
+  "@media (min-width:768px) and (min-height:880px){#wtt-widget-iframe{transform:scale(1.6)!important}}";
 
 export function WhaticketChat() {
   return (
