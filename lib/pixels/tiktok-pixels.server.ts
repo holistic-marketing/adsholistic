@@ -2,16 +2,17 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getHecomClienteAdAccountsOverview } from "@/lib/hecom/ad-accounts.server";
 import {
   COD_PIXEL_EVENT_DEFS,
-  createTikTokPixel,
   createTikTokPixelEvents,
   linkTikTokPixelToAdvertisers,
   listTikTokPixels,
   transferTikTokPixelToBc,
+  shareTikTokPixelToBc,
   type TikTokPixelCategory,
   type TikTokPixelRecord,
 } from "@/lib/integrations/tiktok/pixel.server";
 import { listHolisticBcAdvertisersCachedFirst, resolveBcIdForHecomBucket } from "@/lib/integrations/tiktok/bc-advertisers.server";
 import { serverEnv } from "@/lib/env/env.server";
+import { createPixelInPixelBc, PIXEL_BC_ID } from "@/lib/integrations/tiktok/pixel-bc-owner.server";
 
 export type StoredTikTokPixel = {
   id: string;
@@ -302,37 +303,30 @@ export async function createPixelForCliente(input: {
     input.pixelName.trim() ||
     `Holistic · ${accountName || advertiserId}`.slice(0, 80);
 
-  const created = await createTikTokPixel({
-    advertiserId,
+  // Los píxeles nacen en el BC de píxeles y se comparten/vinculan al BM del cliente.
+  const viaBc = await createPixelInPixelBc({
     pixelName: name,
     pixelCategory: input.pixelCategory ?? "ONLINE_STORE",
     organizationId,
+    targets: [{ advertiserId, bcId: await resolveBcIdForAdvertiser(advertiserId) }],
+    setupCodEvents: input.setupCodEvents === true,
   });
-
-  let eventsResult: { applied: number; skipped: string[] } | null = null;
-  let eventsJson: unknown = [];
-
-  if (input.setupCodEvents === true) {
-    try {
-      const ev = await createTikTokPixelEvents({
-        advertiserId,
-        pixelId: created.pixelId,
-        organizationId,
-      });
-      eventsResult = { applied: ev.applied, skipped: ev.skipped };
-      eventsJson = COD_PIXEL_EVENT_DEFS.map((d) => d.name).filter(
-        (n) => !ev.skipped.includes(n),
-      );
-    } catch (error) {
-      eventsResult = {
-        applied: 0,
-        skipped: COD_PIXEL_EVENT_DEFS.map((d) => d.name),
-      };
-      eventsJson = {
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
+  if (viaBc.linkFailures.length > 0) {
+    throw new Error(
+      `El píxel se creó en el BC de píxeles pero no se pudo vincular a la cuenta: ${viaBc.linkFailures[0]!.error}`,
+    );
   }
+  const created = { ...viaBc.pixel, advertiserId };
+  const eventsResult: { applied: number; skipped: string[] } | null =
+    viaBc.events ??
+    (viaBc.eventsError
+      ? { applied: 0, skipped: COD_PIXEL_EVENT_DEFS.map((d) => d.name) }
+      : null);
+  const eventsJson: unknown = viaBc.events
+    ? COD_PIXEL_EVENT_DEFS.map((d) => d.name).filter((n) => !viaBc.events!.skipped.includes(n))
+    : viaBc.eventsError
+      ? { error: viaBc.eventsError }
+      : [];
 
   const pixel = await upsertStoredPixel({
     organizationId,
@@ -343,6 +337,9 @@ export async function createPixelForCliente(input: {
     eventsJson,
     metadata: {
       created_via: "ads_holistic",
+      owner_advertiser_id: advertiserId,
+      bc_id: PIXEL_BC_ID,
+      transferred_to_bc: true,
       events_setup: eventsResult,
     },
   });
@@ -397,7 +394,6 @@ export async function createSharedPixelForCliente(input: {
   }
 
   const ownerAdvertiserId = advertiserIds[0]!;
-  const linkTargets = advertiserIds.slice(1);
 
   const organizationId = await resolveWritableOrganizationId({
     preferredOrganizationId: input.organizationId,
@@ -415,100 +411,35 @@ export async function createSharedPixelForCliente(input: {
     input.pixelName.trim() ||
     `Holistic · ${ownerAccount?.name || ownerAdvertiserId}`.slice(0, 80);
 
-  const created = await createTikTokPixel({
-    advertiserId: ownerAdvertiserId,
+  // Los píxeles nacen en el BC de píxeles y se comparten/vinculan al BM de cada cuenta.
+  const targets = await Promise.all(
+    advertiserIds.map(async (advertiserId) => ({
+      advertiserId,
+      bcId: await resolveBcIdForAdvertiser(advertiserId),
+    })),
+  );
+  const viaBc = await createPixelInPixelBc({
     pixelName: name,
     pixelCategory: input.pixelCategory ?? "ONLINE_STORE",
     organizationId,
+    targets,
+    setupCodEvents: input.setupCodEvents === true,
   });
-
-  if (!created.pixelCode?.trim()) {
-    throw new Error(
-      "TikTok creó el píxel pero no devolvió pixel_code (necesario para vincular a otras cuentas).",
-    );
-  }
-
-  const bcId = await resolveBcIdForAdvertiser(ownerAdvertiserId);
-  let transferredToBc = false;
-  try {
-    await transferTikTokPixelToBc({
-      bcId,
-      pixelCode: created.pixelCode,
-      organizationId,
-    });
-    transferredToBc = true;
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    // Si ya está en el BC, seguimos con el link.
-    if (!/already|exist|transferred|duplicate/i.test(msg)) {
-      console.warn("[pixels] transfer_to_bc_warn", { bcId, msg });
-    } else {
-      transferredToBc = true;
-    }
-    // Si falló por otro motivo, igual intentamos link (a veces el píxel ya es asset BC).
-  }
-
-  const linkedAdvertiserIds = [ownerAdvertiserId];
-  const linkFailures: { advertiserId: string; error: string }[] = [];
-
-  if (linkTargets.length > 0) {
-    // Preferir un solo batch; si falla, intentar uno a uno.
-    try {
-      await linkTikTokPixelToAdvertisers({
-        bcId,
-        pixelCode: created.pixelCode,
-        advertiserIds: linkTargets,
-        relationStatus: "LINK",
-        organizationId,
-      });
-      linkedAdvertiserIds.push(...linkTargets);
-    } catch (batchError) {
-      const batchMsg =
-        batchError instanceof Error ? batchError.message : String(batchError);
-      for (const advertiserId of linkTargets) {
-        try {
-          await linkTikTokPixelToAdvertisers({
-            bcId,
-            pixelCode: created.pixelCode!,
-            advertiserIds: [advertiserId],
-            relationStatus: "LINK",
-            organizationId,
-          });
-          linkedAdvertiserIds.push(advertiserId);
-        } catch (error) {
-          linkFailures.push({
-            advertiserId,
-            error: error instanceof Error ? error.message : batchMsg,
-          });
-        }
-      }
-    }
-  }
-
-  let eventsResult: { applied: number; skipped: string[] } | null = null;
-  let eventsJson: unknown = [];
-
-  if (input.setupCodEvents === true) {
-    try {
-      const ev = await createTikTokPixelEvents({
-        advertiserId: ownerAdvertiserId,
-        pixelId: created.pixelId,
-        organizationId,
-      });
-      eventsResult = { applied: ev.applied, skipped: ev.skipped };
-      eventsJson = COD_PIXEL_EVENT_DEFS.map((d) => d.name).filter(
-        (n) => !ev.skipped.includes(n),
-      );
-    } catch (error) {
-      eventsResult = {
-        applied: 0,
-        skipped: COD_PIXEL_EVENT_DEFS.map((d) => d.name),
-      };
-      eventsJson = {
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
+  const created = viaBc.pixel;
+  const bcId = PIXEL_BC_ID;
+  const transferredToBc = true;
+  const linkedAdvertiserIds = viaBc.linkedAdvertiserIds;
+  const linkFailures = viaBc.linkFailures;
+  const eventsResult: { applied: number; skipped: string[] } | null =
+    viaBc.events ??
+    (viaBc.eventsError
+      ? { applied: 0, skipped: COD_PIXEL_EVENT_DEFS.map((d) => d.name) }
+      : null);
+  const eventsJson: unknown = viaBc.events
+    ? COD_PIXEL_EVENT_DEFS.map((d) => d.name).filter((n) => !viaBc.events!.skipped.includes(n))
+    : viaBc.eventsError
+      ? { error: viaBc.eventsError }
+      : [];
 
   const sharedMeta = {
     created_via: "ads_holistic_shared",
@@ -721,8 +652,26 @@ export async function linkStoredPixelToAdvertisers(input: {
   const linkFailures: { advertiserId: string; error: string }[] = [];
   for (const advertiserId of targets) {
     try {
+      // Píxel del BC de píxeles: se comparte al BM de la cuenta y se vincula desde ese BM.
+      let linkBcId = bcId;
+      if (bcId === PIXEL_BC_ID) {
+        linkBcId = await resolveBcIdForAdvertiser(advertiserId);
+        if (linkBcId !== PIXEL_BC_ID) {
+          try {
+            await shareTikTokPixelToBc({
+              ownerBcId: PIXEL_BC_ID,
+              partnerBcId: linkBcId,
+              pixelId: stored.pixelId,
+              organizationId,
+            });
+          } catch (shareError) {
+            const msg = shareError instanceof Error ? shareError.message : String(shareError);
+            if (!/already|exist|duplicate/i.test(msg)) throw shareError;
+          }
+        }
+      }
       await linkTikTokPixelToAdvertisers({
-        bcId,
+        bcId: linkBcId,
         pixelCode,
         advertiserIds: [advertiserId],
         relationStatus: "LINK",

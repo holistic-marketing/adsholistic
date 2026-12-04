@@ -404,3 +404,34 @@ export async function linkTikTokPixelToAdvertisers(input: {
     },
   });
 }
+
+/**
+ * Comparte un píxel que ya es del BC `ownerBcId` con otro BC (rol de entrega de anuncios).
+ * Docs: POST /bc/partner/add/ · asset_type PIXEL. El asset_id es el pixel_id numérico.
+ */
+export async function shareTikTokPixelToBc(input: {
+  ownerBcId: string;
+  partnerBcId: string;
+  pixelId: string;
+  organizationId?: string;
+}): Promise<void> {
+  const ownerBcId = input.ownerBcId.trim();
+  const partnerBcId = input.partnerBcId.trim();
+  const pixelId = input.pixelId.trim();
+  if (!ownerBcId || !partnerBcId || !pixelId) {
+    throw new TikTokPixelApiError("ownerBcId, partnerBcId y pixelId requeridos para compartir.");
+  }
+  const accessToken = await resolveAccessToken(input.organizationId);
+  await tiktokJson<unknown>({
+    path: "/bc/partner/add/",
+    method: "POST",
+    accessToken,
+    body: {
+      bc_id: ownerBcId,
+      partner_id: partnerBcId,
+      asset_type: "PIXEL",
+      asset_ids: [pixelId],
+      pixel_roles: ["PIXEL_AD_DELIVERY"],
+    },
+  });
+}
