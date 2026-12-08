@@ -96,9 +96,11 @@ async function listMembers(bcId: string, token: string): Promise<BcMember[]> {
 async function findMember(bcId: string, email: string, token: string) {
   const list = await listMembers(bcId, token);
   const exact = list.find((m) => m.email === email);
-  if (exact) return { status: exact.status, userId: exact.userId };
+  if (exact) return { status: exact.status, userId: exact.userId, exact: true };
   const masked = list.filter((m) => m.email === maskEmail(email) && m.userId);
-  if (masked.length === 1) return { status: masked[0]!.status, userId: masked[0]!.userId };
+  // Ojo: dos personas distintas pueden verse igual enmascaradas (b***5@gmail.com). Por eso
+  // `exact: false` = coincidencia dudosa; quien llama debe confirmar antes de asignar cuentas.
+  if (masked.length === 1) return { status: masked[0]!.status, userId: masked[0]!.userId, exact: false };
   return null;
 }
 
@@ -308,10 +310,23 @@ export async function inviteClienteToBc(input: {
 
   // Si ya es miembro activo, no hace falta invitar: se le asignan las cuentas al toque.
   const member = await findMember(input.bcId, email, token).catch(() => null);
-  if (member?.userId && member.status !== "PENDING") {
+  if (member?.userId && member.status !== "PENDING" && member.exact) {
     const results = await Promise.all(advertiserIds.map((a) => assignAdvertiser(input.bcId, a, member.userId!, token)));
     const failed = results.filter((r) => !r.ok);
     return { ok: failed.length === 0, message: failed.length ? failed.map((f) => f.message).join("; ") : "Ya era miembro: cuentas asignadas.", inviteId: null };
+  }
+
+  // Coincidencia solo por correo enmascarado: puede ser otra persona. Se intenta invitar; si TikTok
+  // dice que ya es miembro (la invitación falla), recién ahí se asigna a ese usuario.
+  let probeSent: { ok: boolean; message: string } | null = null;
+  if (member?.userId && member.status !== "PENDING" && !member.exact) {
+    const probe = await sendInvite(input.bcId, email, advertiserIds, token);
+    probeSent = probe;
+    if (!probe.ok) {
+      const results = await Promise.all(advertiserIds.map((a) => assignAdvertiser(input.bcId, a, member.userId!, token)));
+      const failed = results.filter((r) => !r.ok);
+      return { ok: failed.length === 0, message: failed.length ? failed.map((f) => f.message).join("; ") : "Ya era miembro: cuentas asignadas.", inviteId: null };
+    }
   }
 
   const { data: open } = await admin
@@ -323,7 +338,7 @@ export async function inviteClienteToBc(input: {
     .maybeSingle();
 
   const allIds = [...new Set([...((open?.advertiser_ids as string[] | null) ?? []), ...advertiserIds])];
-  const sent = await sendInvite(input.bcId, email, allIds, token);
+  const sent = probeSent ?? (await sendInvite(input.bcId, email, allIds, token));
   const now = new Date().toISOString();
 
   if (open?.id) {
