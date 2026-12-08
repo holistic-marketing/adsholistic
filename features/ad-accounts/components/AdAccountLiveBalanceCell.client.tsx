@@ -51,7 +51,8 @@ export function AdAccountLiveBalanceCell({
     );
   }
 
-  if (metric?.balanceUsd == null && metric?.spendTodayUsd == null) {
+  const shownBalanceUsd = metric?.displayBalanceUsd ?? metric?.balanceUsd ?? null;
+  if (shownBalanceUsd == null && metric?.spendTodayUsd == null) {
     return <span className="text-xs text-ink-3">—</span>;
   }
 
@@ -82,7 +83,7 @@ export function AdAccountLiveBalanceCell({
   return (
     <div className="min-w-[7rem] leading-[1.35]">
       <p className="num text-sm font-semibold text-ink">
-        {metric?.balanceUsd != null ? formatMoney(metric.balanceUsd) : "—"}
+        {shownBalanceUsd != null ? formatMoney(shownBalanceUsd) : "—"}
       </p>
       <p className="text-[11px] font-normal text-ink-3">{balanceLabel}</p>
       {budgetLimitLine ? (

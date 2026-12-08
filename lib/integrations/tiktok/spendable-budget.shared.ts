@@ -55,6 +55,25 @@ export function pickSpendableBudgetUsd(
   return pickBalanceUsd(row);
 }
 
+/**
+ * Saldo para MOSTRAR en pantalla. En cuentas NON_SHARED (BM200/300) incluye también el
+ * crédito/promoción (grant): un cliente a crédito gasta de ese saldo aunque su efectivo sea 0.
+ * Solo es de lectura. Reclamar o asignar sigue usando pickSpendableBudgetUsd (solo efectivo).
+ */
+export function pickDisplayBalanceUsd(
+  row: Record<string, unknown>,
+): number | null {
+  const portfolio = String(row.payment_portfolio_type ?? "")
+    .trim()
+    .toUpperCase();
+  const spendable = pickSpendableBudgetUsd(row);
+  if (portfolio !== "NON_SHARED") return spendable;
+  const total =
+    parseUsd(row.valid_account_balance) ?? parseUsd(row.account_balance);
+  if (total == null) return spendable;
+  return Math.max(total, spendable ?? 0);
+}
+
 /** Detalle de tope de gasto (Manager: presupuesto de cuenta SHARED). */
 export type AdvertiserBudgetLimitSnapshot = {
   paymentPortfolioType: string | null;

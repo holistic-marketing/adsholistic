@@ -3,6 +3,7 @@ import { serverEnv } from "@/lib/env/env.server";
 import { resolveTikTokFinanceAccessToken } from "@/lib/integrations/tiktok/bc-finance.server";
 import {
   pickBudgetLimitSnapshot,
+  pickDisplayBalanceUsd,
   pickSpendableBudgetUsd,
   type AdvertiserBudgetLimitSnapshot,
 } from "@/lib/integrations/tiktok/spendable-budget.shared";
@@ -17,6 +18,8 @@ interface TikTokApiResponse<T> {
 export type AdvertiserLiveMetrics = {
   advertiserId: string;
   balanceUsd: number | null;
+  /** Solo para mostrar: incluye crédito/promoción en cuentas NON_SHARED. No usar para mover saldo. */
+  displayBalanceUsd?: number | null;
   spendTodayUsd: number | null;
   fetchedAt: string;
   error?: string;
@@ -30,6 +33,7 @@ export type AdvertiserLiveMetrics = {
 
 type AdvertiserBalanceRow = {
   balanceUsd: number | null;
+  displayBalanceUsd?: number | null;
   limit: AdvertiserBudgetLimitSnapshot;
 };
 
@@ -102,6 +106,7 @@ async function fetchOneAdvertiserBalanceOnce(input: {
   }
   return {
     balanceUsd: pickSpendableBudgetUsd(row),
+    displayBalanceUsd: pickDisplayBalanceUsd(row),
     limit: pickBudgetLimitSnapshot(row),
   };
 }
@@ -215,6 +220,7 @@ function toLiveMetrics(
   return {
     advertiserId,
     balanceUsd: balance?.balanceUsd ?? null,
+    displayBalanceUsd: balance?.displayBalanceUsd ?? balance?.balanceUsd ?? null,
     spendTodayUsd,
     fetchedAt,
     error,

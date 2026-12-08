@@ -9,6 +9,8 @@ export type AdAccountLiveMetricsClient = {
   accountName: string;
   bmBucket: string | null;
   balanceUsd: number | null;
+  /** Solo para mostrar (incluye crédito). Para mover saldo usar balanceUsd. */
+  displayBalanceUsd?: number | null;
   spendTodayUsd: number | null;
   fetchedAt: string;
   error?: string;
