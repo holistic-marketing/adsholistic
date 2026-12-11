@@ -19,6 +19,26 @@ export const PIXEL_BC_ID = "7437276597784395777";
  */
 const PIXEL_BC_OWNER_ADVERTISER_IDS = ["7437281172390395921", "7437280400612868113"];
 
+/**
+ * TikTok tarda unos segundos en propagar el permiso del píxel compartido al BM:
+ * si se vincula enseguida responde "permission to access". Se reintenta con espera.
+ */
+export async function linkTikTokPixelWithRetry(
+  input: Parameters<typeof linkTikTokPixelToAdvertisers>[0],
+): Promise<void> {
+  const waits = [3000, 5000, 8000, 12000, 15000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await linkTikTokPixelToAdvertisers(input);
+      return;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (attempt >= waits.length || !/permission|access/i.test(msg)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+    }
+  }
+}
+
 export interface PixelBcResult {
   pixel: TikTokPixelRecord;
   linkedAdvertiserIds: string[];
@@ -97,7 +117,7 @@ export async function createPixelInPixelBc(input: {
         });
         sharedBcs.add(target.bcId);
       }
-      await linkTikTokPixelToAdvertisers({
+      await linkTikTokPixelWithRetry({
         bcId: target.bcId,
         pixelCode: created.pixelCode,
         advertiserIds: [target.advertiserId],

@@ -3,7 +3,6 @@ import { getHecomClienteAdAccountsOverview } from "@/lib/hecom/ad-accounts.serve
 import {
   COD_PIXEL_EVENT_DEFS,
   createTikTokPixelEvents,
-  linkTikTokPixelToAdvertisers,
   listTikTokPixels,
   transferTikTokPixelToBc,
   shareTikTokPixelToBc,
@@ -12,7 +11,7 @@ import {
 } from "@/lib/integrations/tiktok/pixel.server";
 import { listHolisticBcAdvertisersCachedFirst, resolveBcIdForHecomBucket } from "@/lib/integrations/tiktok/bc-advertisers.server";
 import { serverEnv } from "@/lib/env/env.server";
-import { createPixelInPixelBc, PIXEL_BC_ID } from "@/lib/integrations/tiktok/pixel-bc-owner.server";
+import { createPixelInPixelBc, linkTikTokPixelWithRetry, PIXEL_BC_ID } from "@/lib/integrations/tiktok/pixel-bc-owner.server";
 
 export type StoredTikTokPixel = {
   id: string;
@@ -670,7 +669,7 @@ export async function linkStoredPixelToAdvertisers(input: {
           }
         }
       }
-      await linkTikTokPixelToAdvertisers({
+      await linkTikTokPixelWithRetry({
         bcId: linkBcId,
         pixelCode,
         advertiserIds: [advertiserId],
