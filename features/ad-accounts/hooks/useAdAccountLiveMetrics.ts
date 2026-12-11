@@ -170,10 +170,20 @@ export function useAdAccountLiveMetrics(enabled = true) {
     // Primera pasada del polling: refresh() marca error=null y luego hace fetch.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial polling triggers async fetch
     void refresh();
+    // Con la pestaña oculta no se consulta (cada llamada cuesta en Vercel y en la API de TikTok);
+    // al volver a verla se actualiza de inmediato.
     const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
       void refresh();
     }, POLL_MS);
-    return () => window.clearInterval(timer);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [enabled, refresh]);
 
   return {
