@@ -43,7 +43,6 @@ const GENERIC_OK =
 /** Gerentes Holistic (Hecom Club) — fallback si falta el env en Vercel. */
 const DEFAULT_STAFF_EMAILS = [
   "anniealejandrova6@gmail.com",
-  "gian.rojas.arcos@gmail.com",
   "victor.minas@unmsm.edu.pe",
   "attermayerbasiliorengifo@gmail.com",
   "lizarzaburusebastian046@gmail.com",
