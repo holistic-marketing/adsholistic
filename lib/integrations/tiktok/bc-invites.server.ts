@@ -127,14 +127,23 @@ const TEMP_PARTNER_SHARES: Record<string, string[]> = {
 type AdvertiserPixel = { pixelId: string; code: string; name: string };
 
 async function listAdvertiserPixels(advertiserId: string, token: string): Promise<AdvertiserPixel[]> {
-  const j = await tiktok(`/pixel/list/?advertiser_id=${advertiserId}&page=1&page_size=50`, token);
-  if (j.code !== 0) throw new Error(`No se pudieron leer los píxeles de ${advertiserId}: ${String(j.message ?? "")}`);
-  const pixels = (j.data?.pixels ?? []) as Array<Record<string, unknown>>;
-  return pixels.map((p) => ({
-    pixelId: String(p.pixel_id ?? ""),
-    code: String(p.pixel_code ?? ""),
-    name: String(p.pixel_name ?? ""),
-  }));
+  // /pixel/list/ acepta page_size máximo 20 (con 50 TikTok responde "page_size: number must be most 20").
+  const out: AdvertiserPixel[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const j = await tiktok(`/pixel/list/?advertiser_id=${advertiserId}&page=${page}&page_size=20`, token);
+    if (j.code !== 0) throw new Error(`No se pudieron leer los píxeles de ${advertiserId}: ${String(j.message ?? "")}`);
+    const pixels = (j.data?.pixels ?? []) as Array<Record<string, unknown>>;
+    for (const p of pixels) {
+      out.push({
+        pixelId: String(p.pixel_id ?? ""),
+        code: String(p.pixel_code ?? ""),
+        name: String(p.pixel_name ?? ""),
+      });
+    }
+    const totalPages = Number((j.data?.page_info as { total_page?: number } | undefined)?.total_page ?? 1);
+    if (pixels.length === 0 || page >= totalPages) break;
+  }
+  return out;
 }
 
 /**
