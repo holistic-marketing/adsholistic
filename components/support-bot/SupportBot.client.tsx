@@ -15,7 +15,6 @@ import {
 type Msg = { id: string; role: "user" | "assistant"; content: string; at: number; failed?: boolean };
 
 const STORE_KEY = "ah-support-bot-v1";
-const INVITE_KEY = "ah-support-bot-invite";
 
 const WELCOME =
   "Hola, soy el asistente de Ads Holistic. Reviso tu saldo, tus píxeles y tus campañas al instante. ¿En qué te ayudo?";
@@ -132,7 +131,8 @@ function Avatar({ className }: { className?: string }) {
 
 export function SupportBot({ userName }: { userName?: string | null }) {
   const [open, setOpen] = useState(false);
-  const [invite, setInvite] = useState(false);
+  // La invitación está siempre visible; solo la X la oculta, y al actualizar la página vuelve.
+  const [inviteClosed, setInviteClosed] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -167,34 +167,9 @@ export function SupportBot({ userName }: { userName?: string | null }) {
     }
   }, [messages, offerHuman, contact, hydrated]);
 
-  // Invitación una vez por sesión, unos segundos después de entrar.
-  useEffect(() => {
-    if (!hydrated) return;
-    let seen = false;
-    try {
-      seen = window.sessionStorage.getItem(INVITE_KEY) === "1";
-    } catch {
-      seen = true;
-    }
-    if (seen || messages.length > 0) return;
-    const timer = window.setTimeout(() => setInvite(true), 6000);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al cargar
-  }, [hydrated]);
+  const dismissInvite = useCallback(() => setInviteClosed(true), []);
 
-  const dismissInvite = useCallback(() => {
-    setInvite(false);
-    try {
-      window.sessionStorage.setItem(INVITE_KEY, "1");
-    } catch {
-      /* noop */
-    }
-  }, []);
-
-  const openChat = useCallback(() => {
-    dismissInvite();
-    setOpen(true);
-  }, [dismissInvite]);
+  const openChat = useCallback(() => setOpen(true), []);
 
   const closeChat = useCallback(() => {
     setOpen(false);
@@ -324,7 +299,7 @@ export function SupportBot({ userName }: { userName?: string | null }) {
   return (
     <>
       {/* Invitación */}
-      {invite && !open && (
+      {hydrated && !inviteClosed && !open && (
         <div
           role="status"
           className="support-bot-pop pointer-events-auto relative w-[min(19rem,calc(100vw-2rem))] rounded-2xl border border-[var(--ui-line)] bg-[var(--ui-surface)] p-4 pr-9 text-[var(--ui-text)] shadow-[var(--ui-shadow-pop)]"
@@ -351,13 +326,6 @@ export function SupportBot({ userName }: { userName?: string | null }) {
                   className="rounded-lg bg-[var(--ui-accent-btn)] px-3 py-1.5 text-[13px] font-semibold text-[var(--ui-on-accent)] transition hover:bg-[var(--ui-accent-btn-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ui-focus)]"
                 >
                   Sí, ayúdame
-                </button>
-                <button
-                  type="button"
-                  onClick={dismissInvite}
-                  className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[var(--ui-text-2)] transition hover:bg-[var(--ui-hover)]"
-                >
-                  Ahora no
                 </button>
               </div>
             </div>
