@@ -3,14 +3,25 @@
  * Sin dependencias de servidor: se importa también desde el componente.
  */
 
-/** WhatsApp humano de Holistic (único canal con asesor). */
-export const SUPPORT_WHATSAPP_E164 = "51933484150";
-export const SUPPORT_WHATSAPP_DISPLAY = "933 484 150";
+/** WhatsApp del asesor: saldo, pagos, cuentas, campañas y todo lo que no sea un fallo de la plataforma. */
+export const ADVISOR_WHATSAPP_E164 = "51982295611";
+export const ADVISOR_WHATSAPP_DISPLAY = "982 295 611";
+/** WhatsApp de soporte técnico: solo cuando falla el software (Ads Holistic). */
+export const SOFTWARE_WHATSAPP_E164 = "51933484150";
+export const SOFTWARE_WHATSAPP_DISPLAY = "933 484 150";
+
+export type ContactKind = "asesor" | "software";
+
+export function contactInfo(kind: ContactKind): { e164: string; display: string; label: string } {
+  return kind === "software"
+    ? { e164: SOFTWARE_WHATSAPP_E164, display: SOFTWARE_WHATSAPP_DISPLAY, label: "Soporte técnico" }
+    : { e164: ADVISOR_WHATSAPP_E164, display: ADVISOR_WHATSAPP_DISPLAY, label: "Hablar con un asesor" };
+}
 
 export const MAX_USER_CHARS = 600;
-export const MAX_HISTORY_TURNS = 8;
-/** El botón de asesor se habilita después de tantas respuestas de la IA. */
-export const HUMAN_AFTER_AI_REPLIES = 2;
+export const MAX_HISTORY_TURNS = 12;
+/** Sin pedirlo, el contacto del asesor aparece en el mensaje número 5 del cliente. */
+export const HUMAN_AFTER_USER_MESSAGES = 5;
 
 export type BotTurn = { role: "user" | "assistant"; content: string };
 
@@ -40,21 +51,55 @@ export function wantsHuman(text: string): boolean {
   return HUMAN_PATTERNS.some((re) => re.test(t));
 }
 
-/** Habilita el botón de asesor: la IA ya respondió 2 veces o el cliente lo pidió. */
+/** Pidió un asesor en algún mensaje anterior (sin contar el último). */
+export function askedForHumanBefore(turns: BotTurn[]): boolean {
+  return turns.slice(0, -1).some((t) => t.role === "user" && wantsHuman(t.content));
+}
+
+export function countUserMessages(turns: BotTurn[]): number {
+  return turns.filter((t) => t.role === "user").length;
+}
+
+/**
+ * Habilita el contacto del asesor: ya lo había pedido y el cliente explicó qué necesita,
+ * la IA creó un aviso para el equipo, o ya van 5 mensajes del cliente.
+ */
 export function shouldOfferHuman(input: {
-  lastUserText: string;
-  priorAssistantReplies: number;
+  userMessageCount: number;
+  humanRequestedBefore: boolean;
   escalated?: boolean;
 }): boolean {
   return (
     Boolean(input.escalated) ||
-    wantsHuman(input.lastUserText) ||
-    input.priorAssistantReplies + 1 >= HUMAN_AFTER_AI_REPLIES
+    input.humanRequestedBefore ||
+    input.userMessageCount >= HUMAN_AFTER_USER_MESSAGES
   );
 }
 
-export function buildWhatsAppUrl(prefill: string): string {
-  return `https://wa.me/${SUPPORT_WHATSAPP_E164}?text=${encodeURIComponent(prefill)}`;
+const SOFTWARE_PATTERNS: RegExp[] = [
+  /\bno (me )?(carga|abre|funciona la (plataforma|pagina|app|web))/,
+  /\b(plataforma|pagina|panel|app|aplicacion|sistema|boton)\b.*\b(error|falla|fallo|caido|caida|bug|se cuelga|no responde|no carga|no abre|no funciona)\b/,
+  /\b(error|falla|fallo|bug)\b.*\b(plataforma|pagina|panel|app|aplicacion|sistema)\b/,
+  /\bno (puedo|logro|consigo) (entrar|ingresar|iniciar sesion|loguear|registrarme)\b/,
+  /\bpantalla (en blanco|blanca)\b/,
+  /\b(no me deja|no deja) (entrar|ingresar|iniciar sesion)\b/,
+];
+
+/** El problema parece ser de la plataforma (no de TikTok, saldo o campañas). */
+export function looksLikeSoftwareIssue(text: string): boolean {
+  const t = fold(text);
+  return SOFTWARE_PATTERNS.some((re) => re.test(t));
+}
+
+/** El modelo marca al final de su respuesta `[[CONTACTO:SOFTWARE]]` si es un fallo de la plataforma. */
+export function splitContactMarker(reply: string): { text: string; software: boolean } {
+  const software = /\[\[\s*CONTACTO\s*:\s*SOFTWARE\s*\]\]/i.test(reply);
+  const text = reply.replace(/\[\[\s*CONTACTO\s*:[^\]]*\]\]/gi, "").trim();
+  return { text, software };
+}
+
+export function buildWhatsAppUrl(kind: ContactKind, prefill: string): string {
+  return `https://wa.me/${contactInfo(kind).e164}?text=${encodeURIComponent(prefill)}`;
 }
 
 /** Texto que ya va escrito al abrir WhatsApp (solo lo que el cliente ya dijo). */

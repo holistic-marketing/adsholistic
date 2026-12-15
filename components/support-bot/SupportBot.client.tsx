@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import {
-  HUMAN_AFTER_AI_REPLIES,
+  HUMAN_AFTER_USER_MESSAGES,
   MAX_USER_CHARS,
-  SUPPORT_WHATSAPP_DISPLAY,
   buildHumanPrefill,
   buildWhatsAppUrl,
-  wantsHuman,
+  contactInfo,
+  looksLikeSoftwareIssue,
+  type ContactKind,
 } from "@/lib/support-bot/policy";
 
 type Msg = { id: string; role: "user" | "assistant"; content: string; at: number; failed?: boolean };
@@ -18,6 +19,8 @@ const INVITE_KEY = "ah-support-bot-invite";
 
 const WELCOME =
   "Hola, soy el asistente de Ads Holistic. Reviso tu saldo, tus píxeles y tus campañas al instante. ¿En qué te ayudo?";
+
+const ASK_ADVISOR_TEXT = "Quiero hablar con un asesor";
 
 const QUICK = [
   { label: "Revisar mi saldo", text: "¿Cuánto saldo tengo en mis cuentas?" },
@@ -34,14 +37,24 @@ function timeLabel(at: number): string {
   return new Intl.DateTimeFormat("es-PE", { hour: "2-digit", minute: "2-digit", hour12: false }).format(at);
 }
 
-function loadMessages(): Msg[] {
+type Saved = { messages: Msg[]; offerHuman: boolean; contact: ContactKind };
+
+function loadSaved(): Saved {
+  const empty: Saved = { messages: [], offerHuman: false, contact: "asesor" };
   try {
     const raw = window.sessionStorage.getItem(STORE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as Msg[];
-    return Array.isArray(parsed) ? parsed.filter((m) => m && typeof m.content === "string").slice(-40) : [];
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<Saved>;
+    const messages = Array.isArray(parsed.messages)
+      ? parsed.messages.filter((m) => m && typeof m.content === "string").slice(-40)
+      : [];
+    return {
+      messages,
+      offerHuman: parsed.offerHuman === true,
+      contact: parsed.contact === "software" ? "software" : "asesor",
+    };
   } catch {
-    return [];
+    return empty;
   }
 }
 
@@ -74,6 +87,15 @@ function IconSend({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M12 19V5M5 12l7-7 7 7" />
+    </svg>
+  );
+}
+
+function IconPerson({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" />
     </svg>
   );
 }
@@ -115,6 +137,7 @@ export function SupportBot({ userName }: { userName?: string | null }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [offerHuman, setOfferHuman] = useState(false);
+  const [contact, setContact] = useState<ContactKind>("asesor");
   const [hydrated, setHydrated] = useState(false);
 
   const launcherRef = useRef<HTMLButtonElement>(null);
@@ -124,24 +147,25 @@ export function SupportBot({ userName }: { userName?: string | null }) {
 
   // Restaura la conversación de esta pestaña.
   useEffect(() => {
-    const saved = loadMessages();
+    const saved = loadSaved();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- sessionStorage solo existe en el navegador
-    setMessages(saved);
-    setOfferHuman(
-      saved.filter((m) => m.role === "assistant" && !m.failed).length >= HUMAN_AFTER_AI_REPLIES ||
-        saved.some((m) => m.role === "user" && wantsHuman(m.content)),
-    );
+    setMessages(saved.messages);
+    setOfferHuman(saved.offerHuman);
+    setContact(saved.contact);
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
     try {
-      window.sessionStorage.setItem(STORE_KEY, JSON.stringify(messages.slice(-40)));
+      window.sessionStorage.setItem(
+        STORE_KEY,
+        JSON.stringify({ messages: messages.slice(-40), offerHuman, contact } satisfies Saved),
+      );
     } catch {
       /* sin almacenamiento: la conversación solo vive en pantalla */
     }
-  }, [messages, hydrated]);
+  }, [messages, offerHuman, contact, hydrated]);
 
   // Invitación una vez por sesión, unos segundos después de entrar.
   useEffect(() => {
@@ -206,7 +230,6 @@ export function SupportBot({ userName }: { userName?: string | null }) {
       setMessages(thread);
       setDraft("");
       setSending(true);
-      if (wantsHuman(text)) setOfferHuman(true);
 
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -225,15 +248,18 @@ export function SupportBot({ userName }: { userName?: string | null }) {
         const data = (await res.json().catch(() => ({}))) as {
           reply?: string;
           offerHuman?: boolean;
+          contact?: ContactKind;
           error?: string;
         };
         if (!res.ok || !data.reply) throw new Error(data.error || "No se pudo responder.");
         setMessages((prev) => [...prev, { id: uid(), role: "assistant", content: data.reply as string, at: Date.now() }]);
-        if (data.offerHuman) setOfferHuman(true);
-        else {
-          const replies = thread.filter((m) => m.role === "assistant" && !m.failed).length + 1;
-          if (replies >= HUMAN_AFTER_AI_REPLIES) setOfferHuman(true);
-        }
+        const userCount = thread.filter((m) => m.role === "user").length;
+        if (data.offerHuman || userCount >= HUMAN_AFTER_USER_MESSAGES) setOfferHuman(true);
+        setContact(
+          data.contact === "software" || thread.some((m) => m.role === "user" && looksLikeSoftwareIssue(m.content))
+            ? "software"
+            : "asesor",
+        );
       } catch (error) {
         if ((error as { name?: string }).name === "AbortError") return;
         setMessages((prev) => [
@@ -266,13 +292,21 @@ export function SupportBot({ userName }: { userName?: string | null }) {
     abortRef.current?.abort();
     setMessages([]);
     setOfferHuman(false);
+    setContact("asesor");
     setSending(false);
     setDraft("");
     inputRef.current?.focus();
   }, []);
 
   const lastUserText = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
-  const whatsappUrl = buildWhatsAppUrl(buildHumanPrefill({ name: userName, lastUserText }));
+  const contactData = contactInfo(contact);
+  const whatsappUrl = buildWhatsAppUrl(
+    contact,
+    buildHumanPrefill({
+      name: userName,
+      lastUserText: lastUserText === ASK_ADVISOR_TEXT ? "" : lastUserText,
+    }),
+  );
   const lastIsFailed = messages[messages.length - 1]?.failed === true;
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -459,10 +493,26 @@ export function SupportBot({ userName }: { userName?: string | null }) {
                   <IconWhatsApp className="size-5" />
                 </span>
                 <span className="min-w-0">
-                  <span className="block text-sm font-semibold leading-5">Hablar con un asesor</span>
-                  <span className="block text-xs opacity-80">WhatsApp · {SUPPORT_WHATSAPP_DISPLAY}</span>
+                  <span className="block text-sm font-semibold leading-5">{contactData.label}</span>
+                  <span className="block text-xs opacity-80">WhatsApp · {contactData.display}</span>
                 </span>
               </a>
+            </div>
+          )}
+
+          {/* Botón Asesor (hasta que aparezca el contacto) */}
+          {!offerHuman && (
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--ui-line)] bg-[var(--ui-surface)] px-4 pt-2.5">
+              <span className="text-xs text-[var(--ui-text-3)]">¿Prefieres a una persona?</span>
+              <button
+                type="button"
+                onClick={() => void send(ASK_ADVISOR_TEXT)}
+                disabled={sending}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ui-line-strong)] bg-[var(--ui-field)] px-3 py-1 text-[13px] font-semibold text-[var(--ui-text)] transition hover:border-[var(--ui-accent)] hover:bg-[var(--ui-accent-soft)] hover:text-[var(--ui-accent-text)] disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ui-focus)]"
+              >
+                <IconPerson className="size-3.5" />
+                Asesor
+              </button>
             </div>
           )}
 

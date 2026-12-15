@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildHumanPrefill, sanitizeTurns, shouldOfferHuman, wantsHuman } from "./policy.ts";
+import {
+  askedForHumanBefore,
+  buildHumanPrefill,
+  looksLikeSoftwareIssue,
+  sanitizeTurns,
+  shouldOfferHuman,
+  splitContactMarker,
+  wantsHuman,
+} from "./policy.ts";
 
 test("detecta cuando el cliente pide una persona, con o sin tildes", () => {
   for (const text of ["quiero un asesor", "Necesito hablar con alguien", "pásame con un humano", "ASESORA por favor", "mejor por whatsapp"]) {
@@ -11,11 +19,37 @@ test("detecta cuando el cliente pide una persona, con o sin tildes", () => {
   }
 });
 
-test("el botón de asesor aparece a la 2da respuesta de la IA o si lo pide", () => {
-  assert.equal(shouldOfferHuman({ lastUserText: "hola", priorAssistantReplies: 0 }), false);
-  assert.equal(shouldOfferHuman({ lastUserText: "y mi píxel", priorAssistantReplies: 1 }), true);
-  assert.equal(shouldOfferHuman({ lastUserText: "quiero un asesor", priorAssistantReplies: 0 }), true);
-  assert.equal(shouldOfferHuman({ lastUserText: "hola", priorAssistantReplies: 0, escalated: true }), true);
+test("el contacto del asesor sale al 5to mensaje, si ya lo pidió y explicó, o si hay aviso", () => {
+  assert.equal(shouldOfferHuman({ userMessageCount: 1, humanRequestedBefore: false }), false);
+  assert.equal(shouldOfferHuman({ userMessageCount: 4, humanRequestedBefore: false }), false);
+  assert.equal(shouldOfferHuman({ userMessageCount: 5, humanRequestedBefore: false }), true);
+  assert.equal(shouldOfferHuman({ userMessageCount: 2, humanRequestedBefore: true }), true);
+  assert.equal(shouldOfferHuman({ userMessageCount: 1, humanRequestedBefore: false, escalated: true }), true);
+});
+
+test("distingue si ya pidió asesor antes del último mensaje", () => {
+  const first = [{ role: "user" as const, content: "quiero un asesor" }];
+  assert.equal(askedForHumanBefore(first), false);
+  const second = [
+    ...first,
+    { role: "assistant" as const, content: "cuéntame" },
+    { role: "user" as const, content: "dame 400 usd" },
+  ];
+  assert.equal(askedForHumanBefore(second), true);
+});
+
+test("separa fallos de la plataforma de dudas de saldo o TikTok", () => {
+  assert.equal(looksLikeSoftwareIssue("la plataforma da error al recargar"), true);
+  assert.equal(looksLikeSoftwareIssue("no puedo iniciar sesión"), true);
+  assert.equal(looksLikeSoftwareIssue("mi cuenta fue suspendida"), false);
+  assert.equal(looksLikeSoftwareIssue("no me llega el saldo"), false);
+});
+
+test("quita la marca interna de soporte técnico sin que la vea el cliente", () => {
+  const r = splitContactMarker("Prueba cerrar sesión.\n[[CONTACTO:SOFTWARE]]");
+  assert.equal(r.software, true);
+  assert.equal(r.text, "Prueba cerrar sesión.");
+  assert.equal(splitContactMarker("Todo bien").software, false);
 });
 
 test("sanitizeTurns descarta basura, recorta y arranca con el cliente", () => {

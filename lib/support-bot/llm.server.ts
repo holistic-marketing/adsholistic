@@ -1,7 +1,7 @@
 import "server-only";
 import { serverEnv } from "@/lib/env/env.server";
 import { todayYmdInTz } from "@/lib/hecom/gasto-date";
-import type { BotTurn } from "./policy";
+import { splitContactMarker, type BotTurn } from "./policy";
 import { supportBotSystemPrompt } from "./prompt";
 import { SUPPORT_BOT_TOOLS, runSupportBotTool, type BotContext } from "./tools.server";
 
@@ -57,6 +57,8 @@ export type SupportBotAnswer = {
   reply: string;
   /** El modelo creó un aviso para el equipo humano. */
   escalated: boolean;
+  /** El modelo marcó el problema como fallo de la plataforma. */
+  software: boolean;
   tools: string[];
 };
 
@@ -81,10 +83,11 @@ export async function answerSupportQuestion(ctx: BotContext, turns: BotTurn[]): 
       const message = await callModel(messages, controller.signal);
       const calls = message.tool_calls ?? [];
       if (!calls.length) {
-        const reply = plainText(String(message.content ?? ""));
+        const { text, software } = splitContactMarker(plainText(String(message.content ?? "")));
         return {
-          reply: reply || "No pude armar una respuesta. ¿Me lo cuentas con otras palabras?",
+          reply: text || "No pude armar una respuesta. ¿Me lo cuentas con otras palabras?",
           escalated,
+          software,
           tools: used,
         };
       }
@@ -111,6 +114,7 @@ export async function answerSupportQuestion(ctx: BotContext, turns: BotTurn[]): 
     return {
       reply: "Esto necesita revisión de una persona. Escríbenos por WhatsApp y te ayudamos enseguida.",
       escalated: true,
+      software: false,
       tools: used,
     };
   } finally {
