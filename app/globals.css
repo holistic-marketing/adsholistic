@@ -1100,3 +1100,23 @@ html[data-theme-direction="light"]::view-transition-new(root) {
   .push-bell-ring { animation-duration: 1ms; animation-delay: 0ms; }
   .push-tilt { transform: none; transition: none; }
 }
+
+/* Asistente de soporte del cliente: entrada suave de la invitación y la ventana. */
+@keyframes support-bot-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.support-bot-pop {
+  animation: support-bot-pop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .support-bot-pop {
+    animation: none;
+  }
+}

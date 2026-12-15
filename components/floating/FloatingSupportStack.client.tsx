@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { routes } from "@/config/routes";
 import type { DashboardPersona } from "@/types/dashboard-persona";
 import { StaffCalendarFab } from "./StaffCalendarFab.client";
+import { SupportBot } from "@/components/support-bot/SupportBot.client";
 
 const OnboardingWidgetLoader = dynamic(
   () =>
@@ -17,8 +18,10 @@ const OnboardingWidgetLoader = dynamic(
 
 export function FloatingSupportStack({
   persona = "cliente",
+  userName = null,
 }: {
   persona?: DashboardPersona;
+  userName?: string | null;
 }) {
   const pathname = usePathname();
   const onSupportPage =
@@ -52,6 +55,7 @@ export function FloatingSupportStack({
     >
       <div className="pointer-events-auto flex w-full max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 sm:max-w-none sm:gap-3">
         <OnboardingWidgetLoader chatOpen={false} />
+        <SupportBot userName={userName} />
       </div>
     </div>
   );

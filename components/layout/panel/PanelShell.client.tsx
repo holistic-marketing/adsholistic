@@ -306,7 +306,7 @@ export function PanelShell({
         asClient={picker.asClient}
         onClose={() => setPicker((current) => ({ ...current, open: false }))}
       />
-      <FloatingSupportStack persona={persona} />
+      <FloatingSupportStack persona={persona} userName={user.name} />
       <PerfReporter />
       <HomeScreenAppBanner />
       <InAppPushToasts />
