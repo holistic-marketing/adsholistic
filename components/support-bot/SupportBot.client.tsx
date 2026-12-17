@@ -12,7 +12,17 @@ import {
   type ContactKind,
 } from "@/lib/support-bot/policy";
 
-type Msg = { id: string; role: "user" | "assistant"; content: string; at: number; failed?: boolean };
+type Msg = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  at: number;
+  failed?: boolean;
+  /** Id del registro en el servidor (para calificar la respuesta). */
+  turnId?: string;
+  /** Respuesta del cliente a "¿Te ayudó?". */
+  helpful?: boolean;
+};
 
 const STORE_KEY = "ah-support-bot-v1";
 
@@ -36,10 +46,10 @@ function timeLabel(at: number): string {
   return new Intl.DateTimeFormat("es-PE", { hour: "2-digit", minute: "2-digit", hour12: false }).format(at);
 }
 
-type Saved = { messages: Msg[]; offerHuman: boolean; contact: ContactKind };
+type Saved = { messages: Msg[]; offerHuman: boolean; contact: ContactKind; conversationId: string };
 
 function loadSaved(): Saved {
-  const empty: Saved = { messages: [], offerHuman: false, contact: "asesor" };
+  const empty: Saved = { messages: [], offerHuman: false, contact: "asesor", conversationId: "" };
   try {
     const raw = window.sessionStorage.getItem(STORE_KEY);
     if (!raw) return empty;
@@ -51,6 +61,7 @@ function loadSaved(): Saved {
       messages,
       offerHuman: parsed.offerHuman === true,
       contact: parsed.contact === "software" ? "software" : "asesor",
+      conversationId: typeof parsed.conversationId === "string" ? parsed.conversationId : "",
     };
   } catch {
     return empty;
@@ -138,6 +149,7 @@ export function SupportBot({ userName }: { userName?: string | null }) {
   const [sending, setSending] = useState(false);
   const [offerHuman, setOfferHuman] = useState(false);
   const [contact, setContact] = useState<ContactKind>("asesor");
+  const [conversationId, setConversationId] = useState("");
   const [hydrated, setHydrated] = useState(false);
 
   const launcherRef = useRef<HTMLButtonElement>(null);
@@ -152,6 +164,7 @@ export function SupportBot({ userName }: { userName?: string | null }) {
     setMessages(saved.messages);
     setOfferHuman(saved.offerHuman);
     setContact(saved.contact);
+    setConversationId(saved.conversationId || uid());
     setHydrated(true);
   }, []);
 
@@ -160,12 +173,12 @@ export function SupportBot({ userName }: { userName?: string | null }) {
     try {
       window.sessionStorage.setItem(
         STORE_KEY,
-        JSON.stringify({ messages: messages.slice(-40), offerHuman, contact } satisfies Saved),
+        JSON.stringify({ messages: messages.slice(-40), offerHuman, contact, conversationId } satisfies Saved),
       );
     } catch {
       /* sin almacenamiento: la conversación solo vive en pantalla */
     }
-  }, [messages, offerHuman, contact, hydrated]);
+  }, [messages, offerHuman, contact, conversationId, hydrated]);
 
   const dismissInvite = useCallback(() => setInviteClosed(true), []);
 
@@ -214,6 +227,7 @@ export function SupportBot({ userName }: { userName?: string | null }) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            conversationId,
             messages: thread
               .filter((m) => !m.failed)
               .map((m) => ({ role: m.role, content: m.content })),
@@ -224,10 +238,14 @@ export function SupportBot({ userName }: { userName?: string | null }) {
           reply?: string;
           offerHuman?: boolean;
           contact?: ContactKind;
+          turnId?: string;
           error?: string;
         };
         if (!res.ok || !data.reply) throw new Error(data.error || "No se pudo responder.");
-        setMessages((prev) => [...prev, { id: uid(), role: "assistant", content: data.reply as string, at: Date.now() }]);
+        setMessages((prev) => [
+          ...prev,
+          { id: uid(), role: "assistant", content: data.reply as string, at: Date.now(), turnId: data.turnId },
+        ]);
         const userCount = thread.filter((m) => m.role === "user").length;
         if (data.offerHuman || userCount >= HUMAN_AFTER_USER_MESSAGES) setOfferHuman(true);
         setContact(
@@ -252,7 +270,7 @@ export function SupportBot({ userName }: { userName?: string | null }) {
         setSending(false);
       }
     },
-    [messages, sending],
+    [messages, sending, conversationId],
   );
 
   const retryLast = useCallback(() => {
@@ -268,10 +286,25 @@ export function SupportBot({ userName }: { userName?: string | null }) {
     setMessages([]);
     setOfferHuman(false);
     setContact("asesor");
+    setConversationId(uid());
     setSending(false);
     setDraft("");
     inputRef.current?.focus();
   }, []);
+
+  const rate = useCallback((msg: Msg, helpful: boolean) => {
+    if (!msg.turnId) return;
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, helpful } : m)));
+    if (!helpful) setOfferHuman(true);
+    void fetch("/api/support/bot/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turnId: msg.turnId, helpful }),
+    }).catch(() => undefined);
+  }, []);
+
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const rateableId = lastAssistant?.turnId && !lastAssistant.failed ? lastAssistant.id : null;
 
   const lastUserText = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
   const contactData = contactInfo(contact);
@@ -418,7 +451,34 @@ export function SupportBot({ userName }: { userName?: string | null }) {
               </div>
             )}
             {messages.map((m) => (
-              <Bubble key={m.id} role={m.role} content={m.content} at={m.at} failed={m.failed} />
+              <div key={m.id}>
+                <Bubble role={m.role} content={m.content} at={m.at} failed={m.failed} />
+                {m.id === rateableId && !sending && (
+                  <div className="mt-1.5 flex items-center gap-2 pl-10 text-xs text-[var(--ui-text-3)]">
+                    {m.helpful === undefined ? (
+                      <>
+                        <span>¿Te ayudó?</span>
+                        <button
+                          type="button"
+                          onClick={() => rate(m, true)}
+                          className="rounded-full border border-[var(--ui-line-strong)] bg-[var(--ui-surface)] px-2.5 py-0.5 font-medium text-[var(--ui-text-2)] transition hover:border-[var(--ui-ok-solid)] hover:bg-[var(--ui-ok-bg)] hover:text-[var(--ui-ok-fg)]"
+                        >
+                          Sí
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => rate(m, false)}
+                          className="rounded-full border border-[var(--ui-line-strong)] bg-[var(--ui-surface)] px-2.5 py-0.5 font-medium text-[var(--ui-text-2)] transition hover:border-[var(--ui-danger-solid)] hover:bg-[var(--ui-danger-bg)] hover:text-[var(--ui-danger-fg)]"
+                        >
+                          No
+                        </button>
+                      </>
+                    ) : (
+                      <span>{m.helpful ? "¡Gracias! Me alegra haberte ayudado." : "Gracias. Un asesor puede ayudarte mejor."}</span>
+                    )}
+                  </div>
+                )}
+              </div>
             ))}
             {lastIsFailed && !sending && (
               <div className="pl-10">
