@@ -46,8 +46,17 @@ const STATUS_KEYS = new Set<AdAccountStatus>([
   "archived",
 ]);
 
-function isReclaimableSuspended(account: PaymentAccountAllocation): boolean {
-  return account.status === "disabled" && Number(account.balance) > 0;
+/**
+ * Suspendida con plata adentro. El saldo en vivo de TikTok manda sobre el guardado:
+ * una cuenta suspendida con saldo en TikTok pero 0 en la base también se puede recuperar.
+ */
+function isReclaimableSuspended(
+  account: PaymentAccountAllocation,
+  liveUsd?: number | null,
+): boolean {
+  if (account.status !== "disabled") return false;
+  if (liveUsd != null) return liveUsd > 0.005;
+  return Number(account.balance) > 0;
 }
 
 function hasTransferableBalance(
@@ -179,6 +188,11 @@ export function PaymentsTable({
     else void handleAllocate(account);
   }
 
+  function liveBalanceOf(account: PaymentAccountAllocation): number | null | undefined {
+    const id = account.externalAccountId?.trim();
+    return id ? liveMetricsByAdvertiser?.[id]?.balanceUsd : undefined;
+  }
+
   function runReclaim(account: PaymentAccountAllocation) {
     if (onReclaim) onReclaim(account);
   }
@@ -245,11 +259,11 @@ export function PaymentsTable({
   }
 
   function renderMobileActions(account: PaymentAccountAllocation) {
-    const reclaimable = isReclaimableSuspended(account);
     const advertiserId = account.externalAccountId?.trim();
     const liveUsd = advertiserId
       ? liveMetricsByAdvertiser?.[advertiserId]?.balanceUsd
       : undefined;
+    const reclaimable = isReclaimableSuspended(account, liveUsd);
     const transferable = hasTransferableBalance(account, liveUsd) && Boolean(onTransfer);
     const hint = reclaimable
       ? transferable
@@ -311,11 +325,11 @@ export function PaymentsTable({
   }
 
   function renderActions(account: PaymentAccountAllocation) {
-    const reclaimable = isReclaimableSuspended(account);
     const advertiserId = account.externalAccountId?.trim();
     const liveUsd = advertiserId
       ? liveMetricsByAdvertiser?.[advertiserId]?.balanceUsd
       : undefined;
+    const reclaimable = isReclaimableSuspended(account, liveUsd);
     const transferable = hasTransferableBalance(account, liveUsd);
 
     return (
@@ -384,7 +398,7 @@ export function PaymentsTable({
               key={account.id}
               className={cn(
                 "border-b border-line px-4 py-3.5 last:border-b-0",
-                isReclaimableSuspended(account) && "bg-accent-soft",
+                isReclaimableSuspended(account, liveBalanceOf(account)) && "bg-accent-soft",
               )}
             >
               <p className="break-words font-semibold leading-snug text-ink">
@@ -438,7 +452,7 @@ export function PaymentsTable({
                   key={account.id}
                   className={cn(
                     "transition-colors [&:last-child>td]:border-b-0",
-                    isReclaimableSuspended(account)
+                    isReclaimableSuspended(account, liveBalanceOf(account))
                       ? "bg-accent-soft"
                       : "hover:bg-field",
                   )}

@@ -219,7 +219,14 @@ export function PaymentsAssignmentPanel({
         <PaymentsTable
           accounts={filteredAccounts}
           onAllocate={setSelectedAccount}
-          onReclaim={setReclaimAccount}
+          onReclaim={(account) => {
+            // El saldo en vivo de TikTok manda: la base puede tenerlo en 0 en una cuenta suspendida.
+            const id = account.externalAccountId?.trim();
+            const live = id ? metricsByAdvertiser[id]?.balanceUsd : null;
+            setReclaimAccount(
+              live != null && live > 0.005 ? { ...account, balance: live } : account,
+            );
+          }}
           onTransfer={setTransferAccount}
           onEditTikTokIds={setEditAccount}
           agencyBmFunding={agencyBmFunding}

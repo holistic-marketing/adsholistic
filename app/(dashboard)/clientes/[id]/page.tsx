@@ -18,6 +18,7 @@ import { SelectHecomClienteOnMount } from "@/features/clientes/components/Select
 import { HecomClienteAvatar } from "@/features/clientes/components/HecomClienteAvatar.client";
 import { ClienteFeeCard } from "@/features/clientes/components/ClienteFeeCard.client";
 import { isStaffUser } from "@/lib/auth/staff.server";
+import { ClienteCuentaStaffActions } from "@/features/clientes/components/ClienteCuentaStaffActions.client";
 import { isPaymentsSuperAdminEmail } from "@/lib/payments/funding-roles.server";
 
 export const dynamic = "force-dynamic";
@@ -217,6 +218,7 @@ export default async function ClienteVistaPage({
                       <th scope="col" className={TH}>BM</th>
                       <th scope="col" className={TH_R}>Fee</th>
                       <th scope="col" className={TH}>Sync</th>
+                      {isStaff ? <th scope="col" className={TH}>Acciones</th> : null}
                     </>
                   }
                 >
@@ -235,6 +237,15 @@ export default async function ClienteVistaPage({
                           {account.syncEnabled ? "on" : "off"}
                         </ToneBadge>
                       </td>
+                      {isStaff ? (
+                        <td className={TD}>
+                          <ClienteCuentaStaffActions
+                            clienteId={cliente.id}
+                            advertiserId={account.advertiserId}
+                            name={account.advertiserName ?? ""}
+                          />
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </DataTable>
