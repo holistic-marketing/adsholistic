@@ -147,6 +147,7 @@ export async function moveClienteAccount(input: {
   const platformRows = rows.data ?? [];
 
   let targetOrgId: string | null = null;
+  let targetWalletId: string | null = null;
   if (platformRows.length > 0) {
     const ids = platformRows.map((r) => String(r.id));
     const balances = await platform
@@ -176,6 +177,19 @@ export async function moveClienteAccount(input: {
         `${target.data.name} aún no tiene cartera en la plataforma (nunca ha entrado). Que ingrese una vez y vuelve a mover la cuenta.`,
       );
     }
+
+    // Las cuentas contables de cada cuenta publicitaria cuelgan de una cartera:
+    // hay que pasarlas a la cartera USD del destino o "Asignar saldo" falla.
+    const wallets = await platform
+      .from("wallets")
+      .select("id")
+      .eq("organization_id", targetOrgId)
+      .eq("currency", "USD");
+    if (wallets.error) throw new Error("No se pudo leer la cartera del cliente destino.");
+    if ((wallets.data ?? []).length !== 1) {
+      throw new Error("El cliente destino no tiene una única cartera USD. No se movió nada.");
+    }
+    targetWalletId = String(wallets.data![0].id);
   }
 
   const moved = await hecom
@@ -186,7 +200,18 @@ export async function moveClienteAccount(input: {
     .select("id");
   if (moved.error || !moved.data?.length) throw new Error("Hecom no movió la cuenta.");
 
-  if (platformRows.length > 0 && targetOrgId) {
+  if (platformRows.length > 0 && targetOrgId && targetWalletId) {
+    const revert = async () => {
+      // Deja todo como estaba para no quedar a medias.
+      await hecom.from("cliente_tiktok_cuentas").update({ client_id: fromId }).eq("id", source.data!.id);
+      for (const prev of platformRows) {
+        await platform
+          .from("ad_accounts")
+          .update({ organization_id: prev.organization_id, metadata: prev.metadata })
+          .eq("id", prev.id);
+      }
+    };
+    const ledgerBackup: { id: string; organization_id: string; wallet_id: string }[] = [];
     for (const row of platformRows) {
       const meta = (row.metadata ?? {}) as Record<string, unknown>;
       const res = await platform
@@ -194,16 +219,30 @@ export async function moveClienteAccount(input: {
         .update({ organization_id: targetOrgId, metadata: { ...meta, hecom_cliente_id: toId } })
         .eq("id", row.id);
       if (res.error) {
-        // Deja todo como estaba para no quedar a medias (Hecom nuevo, plataforma vieja).
-        await hecom.from("cliente_tiktok_cuentas").update({ client_id: fromId }).eq("id", source.data.id);
-        for (const prev of platformRows) {
-          await platform
-            .from("ad_accounts")
-            .update({ organization_id: prev.organization_id, metadata: prev.metadata })
-            .eq("id", prev.id);
-        }
+        await revert();
         throw new Error("La plataforma no movió la cuenta. No se cambió nada.");
       }
+      const led = await platform
+        .from("ledger_accounts")
+        .select("id, organization_id, wallet_id")
+        .eq("ad_account_id", row.id);
+      const upd = led.error
+        ? null
+        : await platform
+            .from("ledger_accounts")
+            .update({ organization_id: targetOrgId, wallet_id: targetWalletId })
+            .eq("ad_account_id", row.id);
+      if (led.error || !upd || upd.error) {
+        await revert();
+        for (const b of ledgerBackup) {
+          await platform
+            .from("ledger_accounts")
+            .update({ organization_id: b.organization_id, wallet_id: b.wallet_id })
+            .eq("id", b.id);
+        }
+        throw new Error("No se pudo mover la contabilidad de la cuenta. No se cambió nada.");
+      }
+      ledgerBackup.push(...((led.data ?? []) as typeof ledgerBackup));
     }
   }
 
