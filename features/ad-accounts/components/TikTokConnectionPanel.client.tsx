@@ -5,6 +5,7 @@ import { PanelIcon } from "@/components/ui/PanelIcon";
 import { ToneBadge, type Tone } from "@/components/ui/PanelKit";
 import { AD_ACCOUNTS_UPDATED } from "@/lib/events/modal-events";
 import { TikTokLinkWizard } from "./TikTokLinkWizard.client";
+import { TikTokWizardBoundary } from "./TikTokWizardBoundary.client";
 import { TikTokProfileManager } from "./TikTokProfileManager.client";
 import { TikTokFailureNotice, tiktokDanger, tiktokPrimary, tiktokQuiet, tiktokSecondary } from "./TikTokConnectionUI.client";
 import styles from "./TikTokConnection.module.css";
@@ -156,7 +157,7 @@ export function TikTokConnectionPanel() {
     {pending ? <p role="status" className="mt-4 text-[13px] text-ink-2">{pending}</p> : null}
     {notice ? <div className="mt-4 rounded-box border border-ok-line bg-ok-bg px-3 py-2.5"><p ref={noticeRef} tabIndex={-1} role="status" className="text-[13px] leading-5 text-ok-fg">{notice}</p>{disconnectedProfile ? <button type="button" className={`${tiktokSecondary} mt-3`} onClick={() => startWizard(disconnectedProfile)}><PanelIcon name="qr"/>Volver a vincular con QR</button> : null}</div> : null}
     <div id="tiktok-profile-detail" ref={detailRef} tabIndex={-1} className="outline-none">
-      {screen.type === "wizard" ? <TikTokLinkWizard accounts={snapshot.accounts} reconnect={screen.reconnect} onBusy={setBusy} onCancel={back} onSaved={(profile, results) => {
+      {screen.type === "wizard" ? <TikTokWizardBoundary onCancel={back} onReset={() => setBusy(false)}><TikTokLinkWizard accounts={snapshot.accounts} reconnect={screen.reconnect} onBusy={setBusy} onCancel={back} onSaved={(profile, results) => {
         setSnapshot((current) => ({ ...current, profiles: [profile, ...current.profiles.filter((saved) => saved.id !== profile.id)] }));
         setDisconnectedProfile(null);
         const complete = results.every((result) => result.ok);
@@ -164,7 +165,7 @@ export function TikTokConnectionPanel() {
           if (complete && value) setNotice(`${profile.name} quedó guardado. ${value.assignedIds.length ? `${value.assignedIds.length} cuenta${value.assignedIds.length === 1 ? "" : "s"} ads vinculada${value.assignedIds.length === 1 ? "" : "s"}.` : "Sin cuentas ads vinculadas; puedes añadirlas después."}`);
         });
         if (complete) { back(); setNotice(`${profile.name} quedó guardado. Puedes gestionar sus cuentas publicitarias desde aquí.`); }
-      }}/> : null}
+      }}/></TikTokWizardBoundary> : null}
       {screen.type === "manage" ? <TikTokProfileManager key={screen.profile.id} profile={screen.profile} accounts={snapshot.manageableAccounts} initialVerification={checkedValue(checks[screen.profile.id])} onBusy={setBusy} onVerified={(value) => { verificationVersion.current[screen.profile.id] = (verificationVersion.current[screen.profile.id] ?? 0) + 1; setChecks((current) => ({ ...current, [screen.profile.id]: { state: "checked", value } })); }} onClose={back} onReconnect={() => startWizard(screen.profile)} onDisconnect={() => void previewDisconnect(screen.profile)} refreshAccounts={async () => { await loadSnapshot(); }}/>: null}
       {screen.type === "disconnect" ? <div className="mt-4 border-t border-line pt-4"><div className="max-w-2xl rounded-box border border-danger-line bg-danger-bg p-4"><h3 className="text-[15px] font-semibold text-danger-fg">Desvincular {screen.preview.profile.name} de Adsholistic</h3><p className="mt-2 text-[13px] leading-5 text-danger-fg">{screen.preview.linked ? `Retiraremos el permiso para usar este perfil y sus videos. Tiene ${screen.preview.assignedCount} cuenta${screen.preview.assignedCount === 1 ? "" : "s"} ads vinculada${screen.preview.assignedCount === 1 ? "" : "s"}. Los anuncios que usen esta identidad pueden verse afectados.` : "El acceso al perfil ya no aparece activo en TikTok. Actualizaremos su estado aquí."}</p><p className="mt-2 text-[13px] leading-5 text-danger-fg">Tu cuenta de TikTok, sus publicaciones y tus cuentas publicitarias se conservan. Podrás volver a conectar el perfil con un nuevo QR.</p><div className="mt-4 flex flex-wrap gap-3"><button type="button" className={tiktokDanger} disabled={busy} onClick={() => disconnect(screen.preview)}>{busy ? "Desvinculando…" : "Confirmar y desvincular perfil"}</button><button type="button" className={tiktokSecondary} disabled={busy} onClick={back}>Cancelar</button><button type="button" className={tiktokQuiet} disabled={busy} onClick={() => previewDisconnect(screen.preview.profile)}>Actualizar confirmación</button></div></div></div> : null}
     </div>
