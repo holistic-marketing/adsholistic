@@ -214,6 +214,7 @@ export function PixelsPageClient({ clienteName }: { clienteName: string }) {
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [newToken, setNewToken] = useState<{ pixelCode: string; token: string } | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [connectingRp, setConnectingRp] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [pickedIds, setPickedIds] = useState<string[]>([]);
@@ -441,6 +442,30 @@ export function PixelsPageClient({ clienteName }: { clienteName: string }) {
       setError(e instanceof Error ? e.message : t("tokenError"));
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function handleConnectRealProfit() {
+    if (!selected) return;
+    if (!window.confirm(t("rpConfirm"))) return;
+    setConnectingRp(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/pixels/realprofit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pixelRowId: selected.rowId }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string; info?: TokenInfo };
+      if (!res.ok || !json.ok || !json.info) throw new Error(json.error || t("rpError"));
+      const info = json.info;
+      setTokens((prev) => [...prev.filter((x) => x.pixelCode !== info.pixelCode), info]);
+      setNotice(t("rpDone"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("rpError"));
+    } finally {
+      setConnectingRp(false);
     }
   }
 
@@ -817,6 +842,21 @@ export function PixelsPageClient({ clienteName }: { clienteName: string }) {
                 </div>
               ) : null}
             </PixelSection>
+
+            <PixelSection
+              title={t("rpTitle")}
+              body={t("rpBody")}
+              action={
+                <button
+                  type="button"
+                  onClick={() => void handleConnectRealProfit()}
+                  disabled={connectingRp}
+                  className={buttonClass("outline", "sm")}
+                >
+                  {connectingRp ? t("rpConnecting") : t("rpConnect")}
+                </button>
+              }
+            />
           </div>
         </PanelCard>
       ) : null}

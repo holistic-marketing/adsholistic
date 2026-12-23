@@ -2387,7 +2387,14 @@
     "tokenEndpoint": "Endpoint to send events",
     "tokenEndpointHint": "Works like TikTok's Events API (same format and Access-Token header); only the address changes.",
     "tokenReplaceConfirm": "A new token will be created and the previous one will stop working. Continue?",
-    "tokenError": "Could not generate the token."
+    "tokenError": "Could not generate the token.",
+    "rpTitle": "Real Profit (cash on delivery)",
+    "rpBody": "Sends the purchase to the pixel only once the order is confirmed (handed to the courier), with the real value. TikTok then learns from real sales, not form submissions. Requires your store to be connected in Real Profit.",
+    "rpConnect": "Connect with Real Profit",
+    "rpConnecting": "Connecting…",
+    "rpConfirm": "A new token will be created for this pixel and the previous one will stop working. Continue?",
+    "rpDone": "Done: Real Profit will send confirmed purchases to this pixel.",
+    "rpError": "Could not connect with Real Profit."
   },
   "affiliates": {
     "module": "Affiliates",
