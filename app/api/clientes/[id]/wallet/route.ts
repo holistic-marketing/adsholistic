@@ -10,6 +10,7 @@ import {
   parseAdjustDirection,
   parseAdjustReason,
   previewWalletAdjust,
+  reverseWalletAdjust,
 } from "@/lib/hecom/staff-wallet-adjust.server";
 import { isRecord } from "@/lib/records";
 
@@ -73,6 +74,26 @@ export async function POST(request: Request, context: RouteContext) {
       amountCents: parseAdjustAmountCents(body.amount),
       reason: parseAdjustReason(body.reason),
       requestId: String(body.requestId ?? ""),
+      actor: { userId: auth.session.id, email: auth.email },
+    });
+    return NextResponse.json({ ok: true, ...result });
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** PATCH { journalId, reason } → revierte un ajuste de gerencia ya hecho. */
+export async function PATCH(request: Request, context: RouteContext) {
+  const auth = await requireStaff();
+  if ("error" in auth) return auth.error;
+  try {
+    const { id } = await context.params;
+    const body: unknown = await request.json().catch(() => null);
+    if (!isRecord(body)) throw new Error("JSON inválido.");
+    const result = await reverseWalletAdjust({
+      clienteId: id,
+      journalId: String(body.journalId ?? ""),
+      reason: String(body.reason ?? ""),
       actor: { userId: auth.session.id, email: auth.email },
     });
     return NextResponse.json({ ok: true, ...result });

@@ -208,12 +208,21 @@ export async function applyWalletAdjust(input: {
   return { journalId, beforeCents: preview.availableCents, afterCents: preview.afterAvailableCents };
 }
 
-/** Últimos ajustes de gerencia en la cartera del cliente. */
-export async function listWalletAdjustments(
-  clienteIdRaw: string,
-): Promise<Array<{ at: string; by: string; direction: WalletAdjustDirection; amountCents: number; reason: string }>> {
+export type WalletAdjustLog = {
+  at: string;
+  by: string;
+  direction: WalletAdjustDirection;
+  amountCents: number;
+  reason: string;
+  journalId: string;
+  reversed: boolean;
+};
+
+/** Últimos ajustes de gerencia en la cartera del cliente (con marca de revertido). */
+export async function listWalletAdjustments(clienteIdRaw: string): Promise<WalletAdjustLog[]> {
   const clienteId = cleanId(clienteIdRaw, "Cliente");
-  const { data, error } = await createAdminClient()
+  const platform = createAdminClient();
+  const { data, error } = await platform
     .from("audit_logs")
     .select("created_at, action, metadata")
     .eq("entity_id", clienteId)
@@ -221,14 +230,85 @@ export async function listWalletAdjustments(
     .order("created_at", { ascending: false })
     .limit(15);
   if (error) return [];
-  return (data ?? []).map((row) => {
+  const rows = (data ?? []).map((row) => {
     const meta = (row.metadata ?? {}) as Record<string, unknown>;
     return {
       at: String(row.created_at),
       by: String(meta.by ?? ""),
-      direction: row.action === "hecom.wallet_give" ? "give" : "take",
+      direction: (row.action === "hecom.wallet_give" ? "give" : "take") as WalletAdjustDirection,
       amountCents: Number(meta.amountCents ?? 0),
       reason: String(meta.reason ?? ""),
+      journalId: String(meta.journalId ?? ""),
     };
   });
+  const ids = rows.map((r) => r.journalId).filter((id) => UUID.test(id));
+  const reversedIds = new Set<string>();
+  if (ids.length) {
+    const js = await platform.from("ledger_journals").select("id, status").in("id", ids);
+    for (const j of js.data ?? []) if (j.status === "reversed") reversedIds.add(String(j.id));
+  }
+  return rows.map((r) => ({ ...r, reversed: reversedIds.has(r.journalId) }));
+}
+
+/** Deshace un ajuste de gerencia ya hecho (asiento inverso; el original queda marcado como revertido). */
+export async function reverseWalletAdjust(input: {
+  clienteId: string;
+  journalId: string;
+  reason: string;
+  actor: Actor;
+}): Promise<{ afterCents: number }> {
+  const clienteId = cleanId(input.clienteId, "Cliente");
+  const journalId = cleanId(input.journalId, "Ajuste");
+  const reason = parseAdjustReason(input.reason);
+
+  const platform = createAdminClient();
+  const found = await platform
+    .from("ledger_journals")
+    .select("id, journal_type, status, amount_cents, wallet_id, metadata")
+    .eq("id", journalId)
+    .maybeSingle<{
+      id: string;
+      journal_type: string;
+      status: string;
+      amount_cents: number | string;
+      wallet_id: string;
+      metadata: Record<string, unknown> | null;
+    }>();
+  if (found.error) throw new Error("No se pudo leer el ajuste.");
+  const original = found.data;
+  if (!original) throw new Error("Ese ajuste no existe.");
+  const meta = original.metadata ?? {};
+  if (meta.source !== "staff_wallet_adjust" || meta.hecom_cliente_id !== clienteId) {
+    throw new Error("Ese movimiento no es un ajuste de gerencia de este cliente.");
+  }
+  if (original.status === "reversed") throw new Error("Ese ajuste ya fue revertido.");
+  if (original.status !== "posted") throw new Error("Ese ajuste no está vigente.");
+
+  const state = await getClienteWalletState(clienteId);
+  if (state.walletId !== original.wallet_id) throw new Error("Ese ajuste es de otra cartera.");
+  const amountCents = Number(original.amount_cents);
+  const wasGive = original.journal_type === "manual_wallet_credit";
+  if (wasGive && amountCents > state.availableCents) {
+    throw new Error(
+      `Para revertir este abono hacen falta US$${(amountCents / 100).toFixed(2)} disponibles y solo hay US$${(state.availableCents / 100).toFixed(2)}: ya los usó o los asignó.`,
+    );
+  }
+
+  const { data, error } = await platform.rpc("ledger_reverse_journal", {
+    p_journal_id: journalId,
+    p_reason: `Revertido por gerencia: ${reason}`,
+    p_idempotency_key: `staff-wallet-reverse:${journalId}`,
+  });
+  if (error) throw new Error(`No se pudo revertir: ${error.message}`);
+
+  const afterCents = state.availableCents + (wasGive ? -amountCents : amountCents);
+  await audit(input.actor, "hecom.wallet_reverse", clienteId, {
+    journalId,
+    reversalJournalId: String(data),
+    amountCents,
+    originalWasGive: wasGive,
+    reason,
+    afterCents,
+  });
+  return { afterCents };
 }
