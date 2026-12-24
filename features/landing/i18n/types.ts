@@ -1,3 +1,5 @@
+import type { LandingChatField } from "../chat/landing-chat.shared";
+
 // Tipos del copy de la landing (compartidos por todos los locales).
 
 type Item = { title: string; body: string };
@@ -135,5 +137,24 @@ export type LandingCopy = {
     complaints: string;
     login: string;
     register: string;
+  };
+  /** Chat propio: capta interesados y los registra en el CRM de Hecom. */
+  chat: {
+    open: string;
+    close: string;
+    title: string;
+    subtitle: string;
+    greeting: string;
+    name: string;
+    phone: string;
+    country: string;
+    email: string;
+    message: string;
+    send: string;
+    sending: string;
+    done: string;
+    again: string;
+    consent: string;
+    errors: Record<LandingChatField | "tooMany" | "failed", string>;
   };
 };

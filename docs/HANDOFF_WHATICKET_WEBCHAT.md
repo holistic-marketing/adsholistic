@@ -1,5 +1,7 @@
 # Web chat de Whaticket en la landing de AdsHolistic
 
+> **Reemplazado el 2026-12-24.** La landing ya no usa el widget de Whaticket. Ahora tiene un chat propio (`features/landing/components/LandingChat.client.tsx`) que envía a `app/api/public/landing-chat`. Esa ruta guarda al interesado en `crm_leads_web` (Supabase de Hecom, `HECOM_SUPABASE_SERVICE_ROLE_KEY`) con proyecto `adsholistic` y ruta `chat-adsholistic`. El cron de `hecom-club` (`api/_crmLeadsWeb.js`) lo pasa al CRM en un minuto: etapa «Nuevo», marca «1er contacto · Landing», sin correos automáticos. Lo que sigue queda como historia.
+
 Para el Claude que trabaja el CRM (`C:\hcwt\hc`). La landing que buscas **no está en ese repo**: está en este (`C:\Users\Public\Documents\adsholistic`, Next.js).
 
 ## Dónde está lo que buscas

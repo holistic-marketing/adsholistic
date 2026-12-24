@@ -1,5 +1,6 @@
 import "./automation-landing.css";
 import "./landing-sections.css";
+import "./landing-chat.css";
 import { NsxNav } from "./components/NsxNav.client";
 import { NsxHero } from "./components/NsxHero.client";
 import { NsxPayMarquee } from "./components/NsxPayMarquee";
@@ -13,7 +14,7 @@ import { NsxReferral } from "./components/NsxReferral";
 import { NsxGallery } from "./components/NsxGallery";
 import { NsxCta } from "./components/NsxCta";
 import { NsxFooter } from "./components/NsxFooter";
-import { WhaticketChat } from "./components/WhaticketChat";
+import { LandingChat } from "./components/LandingChat.client";
 import { getLandingCopy } from "./i18n/landing-copy";
 import { landingLocaleHtmlLang, type LandingLocale } from "./i18n/landing-locale";
 
@@ -53,7 +54,7 @@ export function LandingPage({ locale }: { locale: LandingLocale }) {
         <NsxCta copy={copy.cta} />
       </main>
       <NsxFooter copy={copy.footer} />
-      <WhaticketChat />
+      <LandingChat copy={copy.chat} locale={locale} />
     </div>
   );
 }

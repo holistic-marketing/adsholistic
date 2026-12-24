@@ -1,0 +1,157 @@
+/* Chat propio de la landing (LandingChat.client.tsx). */
+.nsx-chat {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.75rem;
+  pointer-events: none;
+}
+
+.nsx-chat > * {
+  pointer-events: auto;
+}
+
+.nsx-chat-toggle {
+  display: grid;
+  place-items: center;
+  width: 3.75rem;
+  height: 3.75rem;
+  border-radius: 999px;
+  background: var(--nsx-secondary);
+  color: #fff;
+  box-shadow: 0 10px 30px rgb(26 26 28 / 0.28);
+}
+
+.nsx-chat :is(button, input, select, textarea, .nsx-chat-bubble):focus-visible {
+  outline: 2px solid var(--nsx-coral);
+  outline-offset: 2px;
+}
+
+.nsx-chat-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: min(42rem, calc(100dvh - 6.5rem));
+  overflow: hidden;
+  border: 1px solid var(--nsx-stroke);
+  border-radius: 1.25rem;
+  background: var(--nsx-bg-soft);
+  box-shadow: 0 24px 60px rgb(26 26 28 / 0.22);
+}
+
+.nsx-chat-panel[hidden] {
+  display: none;
+}
+
+.nsx-chat-head {
+  flex-shrink: 0;
+  padding: 1rem 1.25rem;
+  background: var(--nsx-secondary);
+  color: rgb(255 255 255 / 0.75);
+  font-size: 0.875rem;
+}
+
+.nsx-chat-head h2 {
+  color: #fff;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.nsx-chat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-y: auto;
+  padding: 1rem 1.25rem 1.25rem;
+}
+
+.nsx-chat-bubble {
+  align-self: flex-start;
+  max-width: 92%;
+  padding: 0.7rem 0.9rem;
+  border-radius: 1rem 1rem 1rem 0.25rem;
+  background: var(--nsx-bg);
+  color: var(--nsx-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.nsx-chat-field {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.nsx-chat-field label {
+  color: var(--nsx-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* 16px: evita que iOS haga zoom al enfocar. */
+.nsx-chat-field :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #8b8b90;
+  border-radius: 0.65rem;
+  background: #fff;
+  color: var(--nsx-secondary);
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.nsx-chat-field textarea {
+  resize: vertical;
+}
+
+.nsx-chat-field [aria-invalid="true"] {
+  border-color: #b3261e;
+}
+
+.nsx-chat-phone {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 0.5rem;
+}
+
+.nsx-chat-error {
+  color: #b3261e;
+  font-size: 0.8125rem;
+}
+
+.nsx-chat-send,
+.nsx-chat-again {
+  min-height: 2.9rem;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.nsx-chat-send {
+  background: var(--nsx-secondary);
+  color: #fff;
+}
+
+.nsx-chat-send:disabled {
+  opacity: 0.6;
+}
+
+.nsx-chat-again {
+  color: var(--nsx-secondary);
+  box-shadow: inset 0 0 0 1px var(--nsx-stroke);
+}
+
+.nsx-chat-note {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.nsx-chat-trap {
+  position: absolute;
+  left: -9999px;
+}

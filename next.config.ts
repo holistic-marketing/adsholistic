@@ -12,7 +12,7 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const contentSecurityPolicy = [
   "default-src 'self'",
   [
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://public.whaticket.com",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
     ...clerkCspHosts.scripts,
   ].join(" "),
   [
@@ -20,7 +20,7 @@ const contentSecurityPolicy = [
     ...clerkCspHosts.styles,
   ].join(" "),
   [
-    "img-src 'self' data: blob: https://cdn.simpleicons.org https://images.unsplash.com https://*.supabase.co https://*.tiktokcdn.com https://*.tiktok.com https://*.ibyteimg.com https://*.byteimg.com https://*.whaticket.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
+    "img-src 'self' data: blob: https://cdn.simpleicons.org https://images.unsplash.com https://*.supabase.co https://*.tiktokcdn.com https://*.tiktok.com https://*.ibyteimg.com https://*.byteimg.com",
     ...clerkCspHosts.images,
   ].join(" "),
   [
@@ -28,12 +28,12 @@ const contentSecurityPolicy = [
   ].join(" "),
   ["font-src 'self' data:", ...clerkCspHosts.fonts].join(" "),
   [
-    "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.whaticket.com wss://*.whaticket.com https://*.wtk.chat wss://*.wtk.chat https://cdn.jsdelivr.net",
+    "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
     ...clerkCspHosts.connect,
   ].join(" "),
   [
     // tiktok.com: reproductor oficial del Radar en Profit (tiktok.com/player/v1).
-    "frame-src 'self' https://www.loom.com https://loom.com https://drive.google.com https://docs.google.com https://accounts.google.com https://www.tiktok.com https://*.whaticket.com https://*.wtk.chat",
+    "frame-src 'self' https://www.loom.com https://loom.com https://drive.google.com https://docs.google.com https://accounts.google.com https://www.tiktok.com",
     ...clerkCspHosts.frames,
   ].join(" "),
   // Workers blob: de Clerk Protect / Turnstile.
