@@ -17,6 +17,7 @@ import { dashboardClasses } from "@/lib/ui/dashboard-classes";
 import { SelectHecomClienteOnMount } from "@/features/clientes/components/SelectHecomClienteOnMount.client";
 import { HecomClienteAvatar } from "@/features/clientes/components/HecomClienteAvatar.client";
 import { ClienteFeeCard } from "@/features/clientes/components/ClienteFeeCard.client";
+import { ClienteWalletAdjustCard } from "@/features/clientes/components/ClienteWalletAdjustCard.client";
 import { isStaffUser } from "@/lib/auth/staff.server";
 import { ClienteCuentaStaffActions } from "@/features/clientes/components/ClienteCuentaStaffActions.client";
 import { isPaymentsSuperAdminEmail } from "@/lib/payments/funding-roles.server";
@@ -197,6 +198,12 @@ export default async function ClienteVistaPage({
         {isStaff ? (
           <div id="comision" className="scroll-mt-24">
             <ClienteFeeCard clienteId={cliente.id} currentFee={cliente.tiktokDefaultFee} />
+          </div>
+        ) : null}
+
+        {isStaff ? (
+          <div id="saldo" className="scroll-mt-24">
+            <ClienteWalletAdjustCard clienteId={cliente.id} />
           </div>
         ) : null}
 
