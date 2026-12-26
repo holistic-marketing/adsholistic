@@ -1,3 +1,5 @@
+import { persistSecurityEvents } from "@/lib/security/audit.server";
+import { requestEvidence } from "@/lib/security/events";
 import { NextResponse } from "next/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
 import { clerkMiddleware } from "@clerk/nextjs/server";
@@ -209,6 +211,9 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
     }
     return await runHolisticProxy(request);
   } finally {
+    if (isDocument && !request.nextUrl.pathname.startsWith("/api/")) {
+      event.waitUntil(persistSecurityEvents([{ ...requestEvidence(request, process.env.VERCEL === "1"), source: "application", event_kind: "page.visit", outcome: "observed", environment: process.env.VERCEL_ENV ?? "development" }]));
+    }
     if (isDocument) {
       const ms = performance.now() - started;
       event.waitUntil(

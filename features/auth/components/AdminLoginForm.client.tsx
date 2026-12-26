@@ -1,4 +1,6 @@
 "use client";
+import { passwordLogin } from "@/lib/auth/password-login.client";
+
 
 import Link from "next/link";
 import { useState } from "react";
@@ -68,10 +70,7 @@ export function AdminLoginForm() {
     setError(null);
 
     const supabase = createClient();
-    const { data, error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    const { data, error: signInError } = await passwordLogin(email.trim(), password, "admin");
 
     if (signInError) {
       setError(mapAuthErrorMessage(signInError.message));

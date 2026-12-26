@@ -189,9 +189,16 @@ export function ClerkPasswordlessSignIn() {
   const cleanEmail = email.trim().toLowerCase();
   const resendSeconds = Math.max(0, Math.ceil((resendAvailableAt - now) / 1000));
 
+  function reportSecurity(kind: string) {
+    void fetch("/api/security/browser-event", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, email: cleanEmail }), keepalive: true }).catch(() => undefined);
+  }
+
   async function sendCode(): Promise<boolean> {
+    reportSecurity("clerk.code.requested");
     const sent = await signIn.emailCode.sendCode();
     if (sent.error) {
+      reportSecurity("clerk.code.rejected");
       setFormError(toSignInError(sent.error));
       return false;
     }
@@ -257,8 +264,10 @@ export function ClerkPasswordlessSignIn() {
 
     setSubmitting(true);
     try {
+      reportSecurity("clerk.verify.attempt");
       const verified = await signIn.emailCode.verifyCode({ code });
       if (verified.error) {
+        reportSecurity("clerk.verify.rejected");
         setFormError(toSignInError(verified.error));
         return;
       }

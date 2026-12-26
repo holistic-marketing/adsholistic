@@ -1,3 +1,4 @@
+import { withSecurityAudit, securityIdentity, securityOutcome } from "@/lib/security/audit.server";
 import { NextResponse } from "next/server";
 import {
   authClientIp,
@@ -10,7 +11,7 @@ import { logHecomOtp, maskEmail } from "@/lib/auth/hecom-otp-log.server";
 import { isHecomOtpLoginEnabled } from "@/lib/auth/hecom-otp.server";
 import { readOtpLookupToken } from "@/lib/auth/otp-lookup-token.server";
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!isHecomOtpLoginEnabled()) {
     return NextResponse.json(
       { error: "OTP Hecom deshabilitado." },
@@ -36,6 +37,7 @@ export async function POST(request: Request) {
     );
   }
   const email = lookupEmail ?? body.email ?? "";
+  securityIdentity(email);
 
   const emailMasked = maskEmail(email);
   logHecomOtp("info", "api_verify_hit", { email: emailMasked, fromLookup });
@@ -60,6 +62,7 @@ export async function POST(request: Request) {
     );
   }
 
+  securityOutcome("success");
   const response = NextResponse.json({
     ok: true,
     email: result.email,
@@ -81,3 +84,5 @@ export async function POST(request: Request) {
 
   return response;
 }
+
+export const POST = withSecurityAudit("auth.otp.verify", handlePOST);

@@ -1,11 +1,13 @@
 "use client";
+import { passwordLogin } from "@/lib/auth/password-login.client";
+
 
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { routes } from "@/config/routes";
 import { cn } from "@/lib/cn";
-import { createClient } from "@/lib/supabase/client";
+
 import { localizeAuthNotice, mapAuthErrorMessage } from "@/lib/auth/error-messages.client";
 import { AuthFormHeading, AuthNotice, AuthSubmitButton } from "./AuthFormUi";
 import styles from "./auth.module.css";
@@ -210,11 +212,8 @@ export function LoginForm({ hecomOtpEnabled = false, locale = "es" }: LoginFormP
     setLoading(true);
     setError(null);
 
-    const supabase = createClient();
-    const { data, error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+
+    const { data, error: signInError } = await passwordLogin(email.trim(), password, "client");
 
     if (signInError) {
       setError(mapAuthErrorMessage(signInError.message, locale));

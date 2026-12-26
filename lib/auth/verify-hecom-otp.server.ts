@@ -1,3 +1,4 @@
+import { securityIdentity } from "@/lib/security/audit.server";
 import "server-only";
 import { isDisposableEmail } from "@/lib/auth/disposable-email";
 import { createServerClient } from "@supabase/ssr";
@@ -82,6 +83,7 @@ export async function verifyHecomOtpCode(input: {
     });
     if (!error && data.user) {
       user = data.user;
+      securityIdentity(data.user.email, data.user.id);
       logHecomOtp("info", "verify_code_ok", {
         email: emailMasked,
         type,

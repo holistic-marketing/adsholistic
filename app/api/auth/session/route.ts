@@ -1,13 +1,15 @@
+import { withSecurityAudit, securityIdentity } from "@/lib/security/audit.server";
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session.server";
 
-export async function GET() {
+async function handleGET() {
   const session = await getSession();
 
   if (!session) {
     return NextResponse.json({ authenticated: false }, { status: 401 });
   }
 
+  securityIdentity(session.email, session.id);
   return NextResponse.json({
     authenticated: true,
     emailConfirmed: session.emailConfirmed,
@@ -22,3 +24,5 @@ export async function GET() {
     },
   });
 }
+
+export const GET = withSecurityAudit("auth.session", handleGET);

@@ -1,3 +1,4 @@
+import { withSecurityAudit } from "@/lib/security/audit.server";
 import { NextResponse } from "next/server";
 import {
   authClientIp,
@@ -69,7 +70,7 @@ async function markLookup(key: string): Promise<void> {
 /**
  * Login helper: nombre → posibles correos Hecom (para quien no recuerda el email).
  */
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   let body: { name?: string };
   try {
     body = (await request.json()) as { name?: string };
@@ -179,3 +180,5 @@ export async function POST(request: Request) {
         : "Encontramos varias coincidencias. Elige la tuya.",
   });
 }
+
+export const POST = withSecurityAudit("auth.email.lookup", handlePOST);

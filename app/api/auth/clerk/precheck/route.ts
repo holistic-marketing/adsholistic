@@ -1,3 +1,4 @@
+import { withSecurityAudit, securityIdentity } from "@/lib/security/audit.server";
 import { clerkClient } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { clerkLoginEnabled } from "@/lib/auth/clerk";
@@ -17,7 +18,7 @@ const NOT_REGISTERED = "Este correo no está registrado. Crea tu cuenta.";
  * ImpoERP quedarían con un usuario de Clerk que el puente no puede provisionar.
  * Si aún no está en Clerk, se crea para que el código pueda enviarse.
  */
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!clerkLoginEnabled()) {
     return NextResponse.json({ error: "El acceso con código no está disponible." }, { status: 403 });
   }
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
   }
 
   const email = String(body.email ?? "").trim().toLowerCase();
+  securityIdentity(email);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return NextResponse.json(
       { error: "Escribe un correo válido, por ejemplo nombre@ejemplo.com." },
@@ -88,3 +90,5 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withSecurityAudit("auth.clerk.precheck", handlePOST);

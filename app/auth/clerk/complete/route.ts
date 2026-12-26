@@ -1,3 +1,4 @@
+import { withSecurityAudit, securityIdentity, securityOutcome } from "@/lib/security/audit.server";
 import { auth, clerkClient, currentUser } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 import { clerkConfigured } from "@/lib/auth/clerk";
@@ -20,7 +21,8 @@ function decodeCookie(value: string | undefined): string | null {
  * Tras SignIn / registro sin contraseña de Clerk: puente a sesión Supabase Holistic + Hecom.
  * Si el correo no tiene acceso, se cierra también la sesión de Clerk para no volver aquí en bucle.
  */
-export async function GET(request: NextRequest) {
+async function handleGET(request: NextRequest) {
+  securityOutcome("rejected");
   if (!clerkConfigured()) {
     return NextResponse.redirect(new URL(routes.login, serverEnv.appUrl));
   }
@@ -35,12 +37,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL(`${routes.login}?error=clerk_session`, serverEnv.appUrl));
   }
 
+  securityIdentity(user.primaryEmailAddress?.emailAddress, user.primaryEmailAddress?.verification?.status === "verified" ? user.id : undefined);
   const result = await completeClerkLoginToHolistic(user, {
     partnerSlug: request.cookies.get("ah_partner")?.value ?? null,
     referralCode: decodeCookie(request.cookies.get("vv_referral_code")?.value),
     visitorId: request.cookies.get("ah_vid")?.value ?? null,
   });
-  if (result.ok) return result.response;
+  if (result.ok) { securityOutcome("success"); return result.response; }
+  securityOutcome("rejected");
 
   if (sessionId) {
     try {
@@ -55,3 +59,5 @@ export async function GET(request: NextRequest) {
   loginUrl.searchParams.set("error", result.error);
   return NextResponse.redirect(loginUrl);
 }
+
+export const GET = withSecurityAudit("auth.clerk.complete", handleGET);

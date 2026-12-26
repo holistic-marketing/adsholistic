@@ -1,3 +1,4 @@
+import { withSecurityAudit, securityIdentity } from "@/lib/security/audit.server";
 import { NextResponse } from "next/server";
 import {
   authClientIp,
@@ -9,7 +10,7 @@ import { HECOM_OTP_COOLDOWN_SECONDS, normalizeHecomOtpEmail } from "@/lib/auth/h
 import { logHecomOtp, maskEmail } from "@/lib/auth/hecom-otp-log.server";
 import { readOtpLookupToken } from "@/lib/auth/otp-lookup-token.server";
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   let body: { email?: string; lookupToken?: string };
   try {
     body = (await request.json()) as { email?: string; lookupToken?: string };
@@ -28,6 +29,7 @@ export async function POST(request: Request) {
     );
   }
   const email = lookupEmail ?? body.email ?? "";
+  securityIdentity(email);
 
   const emailMasked = maskEmail(email);
   logHecomOtp("info", "api_request_hit", { email: emailMasked, fromLookup });
@@ -68,3 +70,5 @@ export async function POST(request: Request) {
       : {}),
   });
 }
+
+export const POST = withSecurityAudit("auth.otp.request", handlePOST);

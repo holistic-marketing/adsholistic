@@ -1,3 +1,5 @@
+import { securityIdentity, withSecurityAudit } from "@/lib/security/audit.server";
+import { boundedJson } from "@/lib/security/body";
 import { NextResponse, type NextRequest } from "next/server";
 import {
   authClientIp,
@@ -11,10 +13,11 @@ import { HECOM_OTP_COOLDOWN_SECONDS } from "@/lib/auth/hecom-otp-email";
 import { logHecomOtp, maskEmail } from "@/lib/auth/hecom-otp-log.server";
 import { resolveSignupCode } from "@/lib/partners/partners.server";
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   // El registro vive en Clerk (/sign-up, con antibot). Esta puerta antigua quedó abierta y
   // por aquí entraron 87 cuentas falsas el 26/12/2026: solo funciona si Clerk está apagado.
   if (clerkLoginEnabled()) {
+    try { securityIdentity((await boundedJson(request)).email); } catch { /* Closed regardless of body validity. */ }
     logHecomOtp("warn", "api_register_closed", {});
     return NextResponse.json(
       { error: "Crea tu cuenta desde la página de registro.", nextPath: clerkRoutes.signUp },
@@ -45,6 +48,7 @@ export async function POST(request: NextRequest) {
   }
 
   const country = body?.country === undefined ? "PE" : body.country;
+  securityIdentity(body?.email);
   if (!body || typeof body !== "object" || !isRegisterCountry(country)) {
     return NextResponse.json({ error: "Selecciona un país válido." }, { status: 400 });
   }
@@ -118,3 +122,5 @@ export async function POST(request: NextRequest) {
       : {}),
   });
 }
+
+export const POST = withSecurityAudit("auth.registration.disabled", handlePOST);
