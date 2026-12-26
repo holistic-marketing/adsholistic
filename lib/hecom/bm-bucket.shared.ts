@@ -38,22 +38,7 @@ export function isHecomBmBucketHiddenForCliente(
 }
 
 /** Cuentas ocultas en UI por cliente Hecom (advertiser_id) — ops. No toca saldos ni TikTok. */
-const HIDDEN_ADVERTISERS_BY_CLIENTE: Record<string, readonly string[]> = {
-  // Jair Santiago Arquinigo — 2026-12-27: solo ve sus cuentas "Agen 1".
-  "c3ff2542-c90d-411e-9483-5bcf3afb5b19": [
-    "7675775927112138760", // 13
-    "7667304279987896340", // 200
-    "7663329128477179911", // 202
-    "7663326268934471687", // 203
-    "7694858464812023826", // 204
-    "7694858142110515220", // 205
-    "7711757147616362504", // 206
-    "7711757169917689874", // 207 (Agencia)
-    "7695785980703506453", // 300
-    "7695786517083766805", // 301
-    "7695787143034912788", // 302
-  ],
-};
+const HIDDEN_ADVERTISERS_BY_CLIENTE: Record<string, readonly string[]> = {};
 
 /** True si esa cuenta no debe listarse al cliente, por su BM o por su ID. */
 export function isHecomAccountHiddenForCliente(

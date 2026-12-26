@@ -5,12 +5,12 @@ import { isHecomAccountHiddenForCliente } from "./bm-bucket.shared.ts";
 const JAIR = "c3ff2542-c90d-411e-9483-5bcf3afb5b19";
 const ABEL = "673ac838-ce18-4074-a7a7-63407c72c80a";
 
-test("Jair solo ve sus cuatro cuentas Agen 1", () => {
+test("Jair ve todas sus cuentas vinculadas, incluidas las anteriores a Agen 1", () => {
   for (const advertiserId of ["7723684407991025682", "7723684599301292040", "7723685278858248200", "7723686363610267668"]) {
     assert.equal(isHecomAccountHiddenForCliente(JAIR, { advertiserId, bmBucket: "200" }), false);
   }
-  for (const advertiserId of ["7711757169917689874", "7663329128477179911", "7695787143034912788"]) {
-    assert.equal(isHecomAccountHiddenForCliente(JAIR, { advertiserId, bmBucket: "200" }), true);
+  for (const advertiserId of ["7675775927112138760", "7667304279987896340", "7663329128477179911", "7663326268934471687", "7694858464812023826", "7694858142110515220", "7711757147616362504", "7711757169917689874", "7695785980703506453", "7695786517083766805", "7695787143034912788"]) {
+    assert.equal(isHecomAccountHiddenForCliente(JAIR, { advertiserId, bmBucket: "200" }), false);
     assert.equal(isHecomAccountHiddenForCliente("otro-cliente", { advertiserId, bmBucket: "200" }), false);
   }
 });
