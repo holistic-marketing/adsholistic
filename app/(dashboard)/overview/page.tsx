@@ -9,6 +9,7 @@ import {
 import { PickClienteEmpty } from "@/features/clientes/components/PickClienteEmpty";
 import { OverviewWallet, OverviewWalletCard } from "@/features/clientes/components/OverviewWallet";
 import { overviewFirstPaintDashboard } from "@/features/clientes/lib/overview-dashboard-query";
+import { isHecomAccountHiddenForCliente } from "@/lib/hecom/bm-bucket.shared";
 import { getHecomClienteDashboard } from "@/lib/hecom/cliente-dashboard.server";
 import {
   getActingAsCliente,
@@ -76,10 +77,13 @@ async function OverviewPage() {
     );
   }
 
+  // Solo la lista: los totales de gasto y pagos siguen contando todas las cuentas.
+  const accounts = data.accounts.filter((a) => !isHecomAccountHiddenForCliente(selected.id, a));
+
   return (
     <div className={dashboardClasses.page}>
       <ClienteScopedOverview
-        data={data}
+        data={{ ...data, accounts }}
         canChangeCliente={canChangeCliente}
         wallet={
           <OverviewWallet
@@ -99,7 +103,7 @@ async function OverviewPage() {
           <Suspense fallback={<OverviewAccountSpendFallback />}>
             <OverviewAccountSpend
               clienteId={selected.id}
-              accounts={data.accounts}
+              accounts={accounts}
               gastos={data.gastos}
               anchorDate={data.summary.dailyAnchorDate}
             />

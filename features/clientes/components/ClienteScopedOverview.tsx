@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { getTranslations } from "next-intl/server";
 import { routes } from "@/config/routes";
+import { isHecomAccountHiddenForCliente } from "@/lib/hecom/bm-bucket.shared";
 import { formatHecomFecha } from "@/lib/hecom/gasto-label";
 import {
   getHecomCampaignSpendRows,
@@ -328,7 +329,9 @@ export async function OverviewAccountSpend({
   const moneyUsd = (value: number) => formatMoney(value, "USD");
   let rows: HecomClienteDashboard["campaignSpendRows"] = [];
   try {
-    rows = await getHecomCampaignSpendRows({ clienteId, accounts, gastos });
+    rows = (await getHecomCampaignSpendRows({ clienteId, accounts, gastos })).filter(
+      (row) => !isHecomAccountHiddenForCliente(clienteId, { advertiserId: row.advertiserId }),
+    );
   } catch (error) {
     console.error("[overview] campaign spend failed", {
       clienteId,
