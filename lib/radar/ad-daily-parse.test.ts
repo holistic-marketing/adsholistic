@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mapAdvertisersToClientes, parseAdDailyList } from "./ad-daily-parse.ts";
+import { mapAdvertisersToClientes, parseAdDailyList, prioritizeAdvertisers } from "./ad-daily-parse.ts";
 
 test("lee una fila del reporte por anuncio", () => {
   const [row] = parseAdDailyList(
@@ -81,4 +81,8 @@ test("anunciante con un solo cliente se mapea; con dos queda fuera", () => {
   ]);
   assert.deepEqual([...byAdvertiser], [["1", "ana"]]);
   assert.deepEqual(conflicts, ["2"]);
+});
+
+test("las cuentas con gasto reciente van primero y no se pierde ninguna", () => {
+  assert.deepEqual(prioritizeAdvertisers(["1", "2", "3", "4"], new Set(["3", "4", "99"])), ["3", "4", "1", "2"]);
 });

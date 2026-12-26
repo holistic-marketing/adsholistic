@@ -4,9 +4,9 @@ import { fetchAdDailyReport, fetchAdVideoIds } from "@/lib/integrations/tiktok/a
 import { TikTokApiError, TikTokRateLimitError } from "@/lib/integrations/tiktok/http.server";
 import { shiftYmd } from "@/lib/hecom/gasto-date";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { loadClientAdvertisers } from "@/lib/radar/advertisers.server";
+import { loadClientAdvertisers, loadRecentlyActiveAdvertisers } from "@/lib/radar/advertisers.server";
 import { chunk, forEachUntil, loadJobRun, saveJobRun } from "@/lib/radar/job-runs.server";
-import type { AdDailyRow } from "@/lib/radar/ad-daily-parse";
+import { prioritizeAdvertisers, type AdDailyRow } from "@/lib/radar/ad-daily-parse";
 
 /**
  * Proceso diario: métricas por anuncio de todas las cuentas de clientes →
@@ -16,6 +16,10 @@ import type { AdDailyRow } from "@/lib/radar/ad-daily-parse";
  */
 
 const CONCURRENCY = 3;
+/** Gasto en estos días = cuenta activa: se sincroniza antes que las demás. */
+const ACTIVE_DAYS = 7;
+/** Pausa ante un límite de TikTok antes de seguir con las cuentas que faltan. */
+const RATE_LIMIT_PAUSE_MS = 45_000;
 /** Días que se vuelven a sincronizar en cada corrida, terminando en `date`. */
 export const RESYNC_DAYS = 3;
 
@@ -89,8 +93,11 @@ export async function runAdDailySync(input: {
   const { byAdvertiser, conflicts } = await loadClientAdvertisers();
   const only = new Set((input.onlyAdvertiserIds ?? []).map((id) => id.trim()).filter(Boolean));
   const done = new Set(input.force ? [] : (previous?.cursor.done ?? []));
-  const all = [...byAdvertiser.keys()].filter((id) => only.size === 0 || only.has(id));
-  const pending = all.filter((id) => !done.has(id));
+  const active = await loadRecentlyActiveAdvertisers(shiftYmd(input.date, -(ACTIVE_DAYS - 1)));
+  const all = prioritizeAdvertisers(
+    [...byAdvertiser.keys()].filter((id) => only.size === 0 || only.has(id)),
+    active,
+  );
 
   const { token } = await resolveTikTokFinanceAccessToken();
   const admin = createAdminClient();
@@ -98,8 +105,8 @@ export async function runAdDailySync(input: {
   let rowsWritten = 0;
   let stoppedByRateLimit = false;
 
-  try {
-    await forEachUntil(pending, CONCURRENCY, input.deadlineMs, async (advertiserId) => {
+  const syncPending = () =>
+    forEachUntil(all.filter((id) => !done.has(id)), CONCURRENCY, input.deadlineMs, async (advertiserId) => {
       try {
         const rows = await fetchAdDailyReport({
           accessToken: token,
@@ -137,6 +144,20 @@ export async function runAdDailySync(input: {
         done.add(advertiserId);
       }
     });
+
+  try {
+    for (;;) {
+      try {
+        await syncPending();
+        break;
+      } catch (error) {
+        // Límite de TikTok: esperar y seguir con lo que falta mientras quede tiempo.
+        if (!(error instanceof TikTokRateLimitError)) throw error;
+        if (Date.now() + RATE_LIMIT_PAUSE_MS >= input.deadlineMs) throw error;
+        console.warn("[radar] ad_daily_rate_limit_pause", { date: input.date, done: done.size });
+        await new Promise((resolve) => setTimeout(resolve, RATE_LIMIT_PAUSE_MS));
+      }
+    }
   } catch (error) {
     if (!(error instanceof TikTokRateLimitError)) {
       // Guardar lo avanzado antes de propagar, para no repetirlo al reintentar.

@@ -111,6 +111,16 @@ export function coveredDays(completedRunDates: string[], resyncDays = 3): Set<st
   return out;
 }
 
+/** Una corrida sirve si terminó, o si ya pasó por todas las cuentas pedidas. */
+export function runCoversAdvertisers(
+  run: { status: string; done: readonly string[] },
+  advertiserIds: readonly string[],
+): boolean {
+  if (run.status === "complete") return true;
+  const done = new Set(run.done);
+  return advertiserIds.length > 0 && advertiserIds.every((id) => done.has(id));
+}
+
 export function rangeIsCovered(from: string, to: string, covered: Set<string>): boolean {
   if (!from || !to || from > to) return false;
   for (let day = from; day <= to; day = shiftYmd(day, 1)) {

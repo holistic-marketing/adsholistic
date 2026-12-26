@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { campaignPerfFromAdDays, coveredDays, rangeIsCovered } from "./stored-campaign-perf.ts";
+import { campaignPerfFromAdDays, coveredDays, rangeIsCovered, runCoversAdvertisers } from "./stored-campaign-perf.ts";
 
 test("agrupa los anuncios por campaña y recalcula CTR, CPC, CPM y costo por conversión", () => {
   const rows = campaignPerfFromAdDays([
@@ -33,4 +33,12 @@ test("cada corrida cubre 3 días; un hueco obliga a consultar en vivo", () => {
   assert.equal(rangeIsCovered("2026-10-02", "2026-10-08", covered), false);
   assert.equal(rangeIsCovered("2026-10-06", "2026-10-09", covered), false);
   assert.equal(rangeIsCovered("2026-10-09", "2026-10-08", covered), false);
+});
+
+test("una corrida parcial solo sirve si ya pasó por todas las cuentas pedidas", () => {
+  const partial = { status: "partial", done: ["1", "2"] };
+  assert.equal(runCoversAdvertisers(partial, ["1", "2"]), true);
+  assert.equal(runCoversAdvertisers(partial, ["1", "3"]), false);
+  assert.equal(runCoversAdvertisers(partial, []), false);
+  assert.equal(runCoversAdvertisers({ status: "complete", done: [] }, ["9"]), true);
 });

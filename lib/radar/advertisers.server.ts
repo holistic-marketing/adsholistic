@@ -1,4 +1,5 @@
 import "server-only";
+import { createHecomAdminClient } from "@/lib/hecom/supabase.server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { mapAdvertisersToClientes } from "@/lib/radar/ad-daily-parse";
 
@@ -35,4 +36,32 @@ export async function loadClientAdvertisers(): Promise<{
   }
 
   return mapAdvertisersToClientes(rows);
+}
+
+/**
+ * Cuentas con gasto desde `since` según Hecom (todas, o solo `ids`). Solo sirve
+ * para ordenar: si la lectura falla devuelve lo que alcanzó y se sigue sin prioridad.
+ */
+export async function loadRecentlyActiveAdvertisers(since: string, ids?: string[]): Promise<Set<string>> {
+  const active = new Set<string>();
+  try {
+    const hecom = createHecomAdminClient();
+    for (let from = 0; ; from += 1000) {
+      let query = hecom
+        .from("tiktok_spend_snapshots")
+        .select("advertiser_id")
+        .gte("stat_date", since)
+        .gt("spend", 0);
+      if (ids) query = query.in("advertiser_id", ids);
+      const { data, error } = await query.order("id", { ascending: true }).range(from, from + 999);
+      if (error) throw new Error(error.message);
+      for (const row of data ?? []) active.add(String(row.advertiser_id ?? "").trim());
+      if (!data || data.length < 1000) break;
+    }
+  } catch (error) {
+    console.warn("[radar] active_advertisers_failed", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return active;
 }

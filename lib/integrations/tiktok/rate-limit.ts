@@ -57,3 +57,36 @@ export function createRateLimiter(input: {
     },
   };
 }
+
+/**
+ * Reintentos de un reporte de TikTok.
+ *
+ * Un límite de consultas repite EL MISMO pedido tras una espera: si se pasara al
+ * siguiente, más chico, el reporte llegaría "bien" pero sin conversiones. Solo un
+ * rechazo real del pedido (métrica o dimensión inválida) prueba el siguiente.
+ */
+export type ReportReply<T> = { ok: boolean; code: number | null; message: string | null; data: T };
+
+export async function runReportAttempts<A, T>(input: {
+  attempts: readonly A[];
+  call: (attempt: A) => Promise<ReportReply<T>>;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<T> {
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let lastError: Error | null = null;
+  for (const attempt of input.attempts) {
+    for (let retry = 0; ; retry += 1) {
+      const reply = await input.call(attempt);
+      if (reply.ok) return reply.data;
+      const error = new Error(reply.message || "Reporte de TikTok falló.");
+      if (!isTikTokRateLimited(reply.code, reply.message)) {
+        lastError = error;
+        break;
+      }
+      const wait = rateLimitBackoffMs(retry);
+      if (wait == null) throw error;
+      await sleep(wait);
+    }
+  }
+  throw lastError ?? new Error("Reporte de TikTok falló.");
+}
