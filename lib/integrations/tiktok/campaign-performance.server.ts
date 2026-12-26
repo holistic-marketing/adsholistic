@@ -1,6 +1,7 @@
 import "server-only";
 import { serverEnv } from "@/lib/env/env.server";
 import { resolveTikTokFinanceAccessToken } from "@/lib/integrations/tiktok/bc-finance.server";
+import { runReportAttempts } from "@/lib/integrations/tiktok/rate-limit";
 
 interface TikTokApiResponse<T> {
   code?: number;
@@ -71,49 +72,25 @@ async function fetchOneAdvertiserCampaignPerf(input: {
   from: string;
   to: string;
 }): Promise<TikTokCampaignPerfRow[]> {
-  const attempts: Array<{ dimensions: string[]; metrics: string[] }> = [
-    {
-      dimensions: ["campaign_id", "campaign_name"],
-      metrics: [
-        "spend",
-        "impressions",
-        "clicks",
-        "ctr",
-        "cpc",
-        "cpm",
-        "conversion",
-        "cost_per_conversion",
-      ],
-    },
-    {
-      dimensions: ["campaign_id"],
-      metrics: [
-        "spend",
-        "impressions",
-        "clicks",
-        "ctr",
-        "cpc",
-        "cpm",
-        "conversion",
-        "cost_per_conversion",
-      ],
-    },
-    {
-      dimensions: ["campaign_id"],
-      metrics: ["spend", "impressions", "clicks", "ctr", "cpc", "cpm"],
-    },
+  const base = ["spend", "impressions", "clicks", "ctr", "cpc", "cpm"];
+  const conversions = ["conversion", "cost_per_conversion"];
+  // campaign_name va como métrica: como dimensión TikTok responde 40002.
+  const attempts: string[][] = [
+    ["campaign_name", ...base, ...conversions],
+    [...base, ...conversions],
+    base,
   ];
 
-  let lastError: Error | null = null;
-  for (const attempt of attempts) {
-    try {
+  return runReportAttempts({
+    attempts,
+    call: async (metrics) => {
       const url = new URL(apiUrl("/report/integrated/get/"));
       url.searchParams.set("advertiser_id", input.advertiserId);
       url.searchParams.set("service_type", "AUCTION");
       url.searchParams.set("report_type", "BASIC");
       url.searchParams.set("data_level", "AUCTION_CAMPAIGN");
-      url.searchParams.set("dimensions", JSON.stringify(attempt.dimensions));
-      url.searchParams.set("metrics", JSON.stringify(attempt.metrics));
+      url.searchParams.set("dimensions", JSON.stringify(["campaign_id"]));
+      url.searchParams.set("metrics", JSON.stringify(metrics));
       url.searchParams.set("start_date", input.from);
       url.searchParams.set("end_date", input.to);
       url.searchParams.set("page", "1");
@@ -131,20 +108,16 @@ async function fetchOneAdvertiserCampaignPerf(input: {
           metrics?: Record<string, unknown>;
         }>;
       }>;
-
-      if (!response.ok || (json.code !== undefined && json.code !== 0)) {
-        lastError = new Error(json.message ?? "Report campaña TikTok falló.");
-        continue;
-      }
-
-      return parseCampaignList(input.advertiserId, json.data?.list ?? []);
-    } catch (error) {
-      lastError =
-        error instanceof Error ? error : new Error("Report campaña falló.");
-    }
-  }
-
-  throw lastError ?? new Error("Report campaña TikTok falló.");
+      const code = json.code ?? (response.ok ? 0 : response.status);
+      return {
+        ok: response.ok && code === 0,
+        // Un 429 también es un límite, aunque no traiga código propio.
+        code: response.status === 429 ? 40100 : code,
+        message: json.message ?? "Report campaña TikTok falló.",
+        data: parseCampaignList(input.advertiserId, json.data?.list ?? []),
+      };
+    },
+  });
 }
 
 function parseCampaignList(

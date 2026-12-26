@@ -6,11 +6,14 @@ import {
   type TikTokCampaignPerfBundle,
 } from "@/lib/integrations/tiktok/campaign-performance.server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { prioritizeAdvertisers } from "@/lib/radar/ad-daily-parse";
 import { RESYNC_DAYS } from "@/lib/radar/ad-daily-sync.server";
+import { loadRecentlyActiveAdvertisers } from "@/lib/radar/advertisers.server";
 import {
   campaignPerfFromAdDays,
   coveredDays,
   rangeIsCovered,
+  runCoversAdvertisers,
   type CampaignAdDayRow,
 } from "@/lib/radar/stored-campaign-perf";
 
@@ -28,13 +31,18 @@ async function loadStored(input: {
 
   const { data: runs, error: runsError } = await admin
     .from("radar_job_runs")
-    .select("run_date")
+    .select("run_date, status, cursor")
     .eq("job", "ad-daily")
-    .eq("status", "complete")
     .gte("run_date", input.from)
     .lte("run_date", shiftYmd(input.to, RESYNC_DAYS - 1));
   if (runsError) return null;
-  const covered = coveredDays((runs ?? []).map((r) => String(r.run_date).slice(0, 10)), RESYNC_DAYS);
+  const usable = (runs ?? []).filter((r) =>
+    runCoversAdvertisers(
+      { status: String(r.status), done: (r.cursor as { done?: string[] } | null)?.done ?? [] },
+      input.advertiserIds,
+    ),
+  );
+  const covered = coveredDays(usable.map((r) => String(r.run_date).slice(0, 10)), RESYNC_DAYS);
   if (!rangeIsCovered(input.from, input.to, covered)) return null;
 
   const rows: CampaignAdDayRow[] = [];
@@ -77,13 +85,15 @@ export async function fetchCampaignPerformancePreferStored(input: {
   to: string;
   maxAdvertisers?: number;
 }): Promise<TikTokCampaignPerfBundle> {
-  const ids = [...new Set(input.advertiserIds.map((id) => id.trim()).filter(Boolean))].slice(
-    0,
-    input.maxAdvertisers ?? 12,
-  );
+  const ids = [...new Set(input.advertiserIds.map((id) => id.trim()).filter(Boolean))];
   if (serverEnv.radarJobsEnabled && ids.length > 0) {
     const stored = await loadStored({ advertiserIds: ids, from: input.from, to: input.to }).catch(() => null);
     if (stored) return stored;
   }
-  return fetchCampaignPerformanceForAdvertisers(input);
+  // En vivo hay un tope de cuentas: que entren primero las que gastaron en el rango.
+  const liveIds =
+    ids.length > (input.maxAdvertisers ?? 12)
+      ? prioritizeAdvertisers(ids, await loadRecentlyActiveAdvertisers(input.from, ids))
+      : ids;
+  return fetchCampaignPerformanceForAdvertisers({ ...input, advertiserIds: liveIds });
 }

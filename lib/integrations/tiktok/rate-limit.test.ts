@@ -3,8 +3,7 @@ import test from "node:test";
 import {
   createRateLimiter,
   isTikTokRateLimited,
-  rateLimitBackoffMs,
-} from "./rate-limit.ts";
+  rateLimitBackoffMs, runReportAttempts, type ReportReply } from "./rate-limit.ts";
 
 test("reconoce los códigos de límite de TikTok", () => {
   assert.equal(isTikTokRateLimited(40100, "Requests made too frequently"), true);
@@ -50,4 +49,47 @@ test("un qps inválido usa 5 por segundo", async () => {
   await limiter.acquire();
   await limiter.acquire();
   assert.deepEqual(waits, [200]);
+});
+
+const okReply = (data: string): ReportReply<string> => ({ ok: true, code: 0, message: "OK", data });
+const failReply = (code: number, message: string): ReportReply<string> => ({ ok: false, code, message, data: "" });
+const noSleep = async () => undefined;
+
+test("con límite de consultas repite el mismo pedido y no pierde las conversiones", async () => {
+  const calls: string[] = [];
+  const result = await runReportAttempts({
+    attempts: ["con-conversiones", "sin-conversiones"],
+    sleep: noSleep,
+    call: async (a) => {
+      calls.push(a);
+      return calls.length === 1 ? failReply(40100, "QPS limit") : okReply(a);
+    },
+  });
+  assert.equal(result, "con-conversiones");
+  assert.deepEqual(calls, ["con-conversiones", "con-conversiones"]);
+});
+
+test("si el límite sigue, falla en vez de devolver datos sin conversiones", async () => {
+  const calls: string[] = [];
+  await assert.rejects(
+    runReportAttempts({
+      attempts: ["con-conversiones", "sin-conversiones"],
+      sleep: noSleep,
+      call: async (a) => {
+        calls.push(a);
+        return failReply(40100, "QPS limit");
+      },
+    }),
+    /QPS limit/,
+  );
+  assert.ok(!calls.includes("sin-conversiones"));
+});
+
+test("si TikTok rechaza el pedido, prueba el siguiente", async () => {
+  const result = await runReportAttempts({
+    attempts: ["malo", "bueno"],
+    sleep: noSleep,
+    call: async (a) => (a === "malo" ? failReply(40002, "Invalid value for dimensions") : okReply(a)),
+  });
+  assert.equal(result, "bueno");
 });

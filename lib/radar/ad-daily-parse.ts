@@ -124,3 +124,8 @@ export function mapAdvertisersToClientes(
   }
   return { byAdvertiser, conflicts };
 }
+
+/** Primero las cuentas con gasto reciente; el resto conserva su orden. */
+export function prioritizeAdvertisers(ids: string[], active: ReadonlySet<string>): string[] {
+  return [...ids.filter((id) => active.has(id)), ...ids.filter((id) => !active.has(id))];
+}
