@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { serverEnv } from "@/lib/env/env.server";
 
 /**
@@ -53,6 +54,12 @@ export class FxRateUnavailableError extends Error {
 
 function withinAbsolute(rate: number): boolean {
   return rate >= serverEnv.holisticUsdPenMin && rate <= serverEnv.holisticUsdPenMax;
+}
+
+function isCurrentQuote(quote: HolisticFxQuote): boolean {
+  if (!quote.asOf || !withinAbsolute(quote.usdPen)) return false;
+  const age = Date.now() - Date.parse(`${quote.asOf}T12:00:00Z`);
+  return age >= -86_400_000 && age <= 7 * 86_400_000;
 }
 
 /** Parse BCRP period names like "04.Set.26" / "25.Ago.26". */
@@ -182,25 +189,33 @@ async function loadFreshQuote(): Promise<HolisticFxQuote> {
   };
 }
 
+// Persist only validated official quotes across server instances. Failed
+// revalidation keeps the last successful quote; callers still enforce its age.
+const loadCachedQuote = unstable_cache(loadFreshQuote, ["sbs-sell-quote-v1"], {
+  revalidate: CACHE_TTL_MS / 1000,
+});
+
 /**
  * Resuelve TC con refresh controlado (cache 15 min).
  * Usar al cotizar intents / config de pagos.
  */
 export async function resolveHolisticUsdPenRate(): Promise<HolisticFxQuote> {
   const now = Date.now();
-  if (memoryCache && now - memoryCache.fetchedAtMs < CACHE_TTL_MS) {
+  if (memoryCache && now - memoryCache.fetchedAtMs < CACHE_TTL_MS && isCurrentQuote(memoryCache.quote)) {
     return { ...memoryCache.quote, cached: true };
   }
 
   if (!inFlight) {
     inFlight = (async () => {
-      const quote = await loadFreshQuote();
+      let quote = await loadCachedQuote();
+      // A prolonged upstream outage must never make an expired quote payable.
+      if (!isCurrentQuote(quote)) quote = await loadFreshQuote();
       memoryCache = { quote, fetchedAtMs: Date.now() };
       return quote;
     })()
       .catch((error: unknown) => {
         // Sigue siendo la cotización oficial ya publicada, nunca un valor fijo.
-        if (memoryCache && Date.now() - memoryCache.fetchedAtMs < STALE_OFFICIAL_MAX_MS) {
+        if (memoryCache && Date.now() - memoryCache.fetchedAtMs < STALE_OFFICIAL_MAX_MS && isCurrentQuote(memoryCache.quote)) {
           console.warn("[fx-rate] BCRP no responde; se usa la última cotización oficial", memoryCache.quote.asOf);
           return { ...memoryCache.quote, cached: true };
         }
@@ -221,7 +236,8 @@ export async function resolveHolisticUsdPenRate(): Promise<HolisticFxQuote> {
 export function getHolisticUsdPenRateSync(): number {
   if (
     memoryCache &&
-    Date.now() - memoryCache.fetchedAtMs < CACHE_TTL_MS
+    Date.now() - memoryCache.fetchedAtMs < CACHE_TTL_MS &&
+    isCurrentQuote(memoryCache.quote)
   ) {
     return memoryCache.quote.usdPen;
   }
