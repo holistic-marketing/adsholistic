@@ -17,6 +17,7 @@ import { PanelIcon } from "@/components/ui/PanelIcon";
 import { Note, ToneBadge } from "@/components/ui/PanelKit";
 import { cn } from "@/lib/cn";
 import { apiClient, ApiClientError } from "@/lib/api/api-client.client";
+import { usePaymentConfig } from "@/lib/payments/payment-config.client";
 import { useAppFormatter } from "@/lib/i18n/use-app-formatter";
 import {
   depositFromDesiredCredit,
@@ -25,6 +26,7 @@ import {
 import { formatPenAmount } from "@/lib/payments/manual-deposit.shared";
 import type { VoucherReviewNotice } from "@/lib/payments/voucher-review-notice";
 import { GatewayLogo } from "./GatewayLogo";
+import { PaymentConfigError } from "./PaymentConfigError.client";
 import { VoucherReviewCard } from "./VoucherReviewCard";
 import { PaymentAppIcon, resolvePaymentAppKey } from "./PaymentAppIcon";
 import {
@@ -166,7 +168,10 @@ export function ManualPaymentModal({
   const [amount, setAmount] = useState("");
   const [payMethod, setPayMethod] = useState<"bank" | "binance">(resume?.manualPayMethod ?? initialPayMethod);
   const [chargeCurrency, setChargeCurrency] = useState<ChargeCurrency>(resume?.chargeCurrency ?? (initialPayMethod === "binance" ? "USD" : "PEN"));
-  const [config, setConfig] = useState<ManualConfig | null>(null);
+  const { config, configError, retryConfig } = usePaymentConfig<ManualConfig>(
+    endpoints?.config ?? "/api/payments/manual/config",
+    open,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [paymentIntentId, setPaymentIntentId] = useState<string | null>(resume?.paymentIntentId ?? null);
@@ -178,15 +183,6 @@ export function ManualPaymentModal({
   const [serverChargeCents, setServerChargeCents] = useState<number | null>(resume?.chargeCents ?? null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pasteZoneRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    void apiClient<ManualConfig>(endpoints?.config ?? "/api/payments/manual/config")
-      .then((value) => { if (!cancelled) setConfig(value); })
-      .catch(() => { if (!cancelled) { setConfig(null); setError("No pudimos consultar el tipo de cambio SBS. Cierra y vuelve a abrir para reintentar."); } });
-    return () => { cancelled = true; };
-  }, [open, endpoints?.config]);
 
   useEffect(() => {
     if (!open) return;
@@ -537,6 +533,7 @@ export function ManualPaymentModal({
               </div>
             ) : null}
 
+            <PaymentConfigError message={configError} onRetry={retryConfig} />
             {error ? <PaymentFieldError>{error}</PaymentFieldError> : null}
           </PaymentDialogBody>
 
@@ -598,6 +595,12 @@ export function ManualPaymentModal({
                 </div>
                 <Note tone="warn">{t("manualModal.binanceReview")}</Note>
               </>
+            ) : !config ? (
+              configError ? (
+                <PaymentConfigError message={configError} onRetry={retryConfig} />
+              ) : (
+                <Note>Cargando las cuentas para tu transferencia…</Note>
+              )
             ) : banks.length === 0 ? (
               <Note tone="warn">
                 Las cuentas bancarias están pendientes de configuración.

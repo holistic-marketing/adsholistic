@@ -32,7 +32,10 @@ type CacheEntry = {
 
 const BCRP_SERIES_SBS_SELL = "PD04640PD";
 const CACHE_TTL_MS = 15 * 60 * 1000; // consultar publicaciones nuevas cada 15 minutos
-const FETCH_TIMEOUT_MS = 8_000;
+const FETCH_TIMEOUT_MS = 4_000;
+const FETCH_ATTEMPTS = 2;
+/** Si BCRP no responde, se usa la última cotización oficial leída hace menos de esto. */
+const STALE_OFFICIAL_MAX_MS = 24 * 60 * 60 * 1000;
 
 let memoryCache: CacheEntry | null = null;
 let inFlight: Promise<HolisticFxQuote> | null = null;
@@ -164,7 +167,10 @@ async function fetchSbsSellFromBcrp(): Promise<{
 }
 
 async function loadFreshQuote(): Promise<HolisticFxQuote> {
-  const remote = await fetchSbsSellFromBcrp();
+  let remote: Awaited<ReturnType<typeof fetchSbsSellFromBcrp>> = null;
+  for (let attempt = 0; attempt < FETCH_ATTEMPTS && !remote; attempt += 1) {
+    remote = await fetchSbsSellFromBcrp();
+  }
   if (!remote || !withinAbsolute(remote.sell)) throw new FxRateUnavailableError();
   return {
     usdPen: round4(remote.sell),
@@ -191,7 +197,16 @@ export async function resolveHolisticUsdPenRate(): Promise<HolisticFxQuote> {
       const quote = await loadFreshQuote();
       memoryCache = { quote, fetchedAtMs: Date.now() };
       return quote;
-    })().finally(() => {
+    })()
+      .catch((error: unknown) => {
+        // Sigue siendo la cotización oficial ya publicada, nunca un valor fijo.
+        if (memoryCache && Date.now() - memoryCache.fetchedAtMs < STALE_OFFICIAL_MAX_MS) {
+          console.warn("[fx-rate] BCRP no responde; se usa la última cotización oficial", memoryCache.quote.asOf);
+          return { ...memoryCache.quote, cached: true };
+        }
+        throw error;
+      })
+      .finally(() => {
       inFlight = null;
     });
   }
