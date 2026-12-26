@@ -15,6 +15,7 @@ import { PanelIcon } from "@/components/ui/PanelIcon";
 import { Note } from "@/components/ui/PanelKit";
 import { apiClient, ApiClientError } from "@/lib/api/api-client.client";
 import { useAppFormatter } from "@/lib/i18n/use-app-formatter";
+import { usePaymentConfig } from "@/lib/payments/payment-config.client";
 import {
   formatFeePercentLabel,
   depositFromDesiredCredit,
@@ -34,6 +35,7 @@ import {
 } from "./PaymentAppIcon";
 import { cn } from "@/lib/cn";
 import { GatewayLogo } from "./GatewayLogo";
+import { PaymentConfigError } from "./PaymentConfigError.client";
 import { YapePayQr } from "./YapePayQr.client";
 import { PaymentModalHeader, PaymentOutcome } from "./PaymentModalChrome";
 import {
@@ -103,7 +105,6 @@ interface IntentPollResponse {
 
 const MIN_AMOUNT = 1;
 const MAX_AMOUNT = 100_000;
-const DEFAULT_FX = 0; // No cotizar soles hasta obtener SBS.
 
 const subscribeToNothing = () => () => {};
 
@@ -154,10 +155,6 @@ export function AddBalanceModal({
   const [resultMessage, setResultMessage] = useState<string | null>(null);
   const [paymentIntentId, setPaymentIntentId] = useState<string | null>(null);
   const [proofFile, setProofFile] = useState<File | null>(null);
-  const [fxRate, setFxRate] = useState(DEFAULT_FX);
-  const [fxSourceLabel, setFxSourceLabel] = useState(() =>
-    t("addBalance.fxReferential"),
-  );
   const [cobranaCode, setCobranaCode] = useState<string | null>(null);
   const [cobranaDeeplinks, setCobranaDeeplinks] = useState<CobranaDeeplink[]>(
     [],
@@ -169,6 +166,26 @@ export function AddBalanceModal({
   const [crmDocumentHint, setCrmDocumentHint] = useState<string | null>(null);
 
   const isCobrana = selectedGateway === "cobrana";
+  const {
+    config: fxConfig,
+    configError,
+    retryConfig,
+  } = usePaymentConfig<{
+    fxRateUsdPen: number;
+    fxSource?: string;
+    fxAsOf?: string | null;
+  }>("/api/payments/manual/config", open && isCobrana);
+  // 0 = no cotizar soles hasta obtener SBS.
+  const fxRate =
+    fxConfig && Number.isFinite(fxConfig.fxRateUsdPen) && fxConfig.fxRateUsdPen > 0
+      ? fxConfig.fxRateUsdPen
+      : 0;
+  const fxSourceLabel =
+    (fxConfig?.fxSource ?? "").toLowerCase() !== "sbs"
+      ? t("addBalance.fxReferential")
+      : fxConfig?.fxAsOf
+        ? t("addBalance.fxSbsAsOf", { date: fxConfig.fxAsOf })
+        : t("addBalance.fxSbs");
   const isStripe = selectedGateway === "stripe";
   const isWhop = selectedGateway === "whop";
   const isCardGateway = isStripe || isWhop;
@@ -194,36 +211,6 @@ export function AddBalanceModal({
       document.documentElement.style.overflow = previousHtmlOverflow;
     };
   }, [open]);
-
-  useEffect(() => {
-    if (!open || !isCobrana) return;
-    let cancelled = false;
-    void apiClient<{
-      fxRateUsdPen: number;
-      fxSource?: string;
-      fxAsOf?: string | null;
-    }>("/api/payments/manual/config")
-      .then((cfg) => {
-        if (cancelled) return;
-        if (Number.isFinite(cfg.fxRateUsdPen) && cfg.fxRateUsdPen > 0) {
-          setFxRate(cfg.fxRateUsdPen);
-        }
-        const src = (cfg.fxSource ?? "").toLowerCase();
-        if (src === "sbs") {
-          setFxSourceLabel(
-            cfg.fxAsOf
-              ? t("addBalance.fxSbsAsOf", { date: cfg.fxAsOf })
-              : t("addBalance.fxSbs"),
-          );
-        } else {
-          setFxSourceLabel(t("addBalance.fxReferential"));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) { setFxRate(0); setError("No pudimos consultar el tipo de cambio SBS. Cierra y vuelve a abrir para reintentar."); }
-      });
-    return () => { cancelled = true; };
-  }, [open, isCobrana, t]);
 
   useEffect(() => {
     if (!open || !isCobrana || step !== "confirm") return;
@@ -545,6 +532,7 @@ export function AddBalanceModal({
                 onChange={(e) => setAmount(e.target.value)}
                 autoFocus
               />
+              <PaymentConfigError message={configError} onRetry={retryConfig} />
               {error ? <PaymentFieldError>{error}</PaymentFieldError> : null}
               {!error && belowCryptoMinimum ? (
                 <p
