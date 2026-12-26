@@ -4,7 +4,7 @@ import { getHecomAdAccountsLiveMetrics } from "@/lib/hecom/ad-account-live.serve
 import { getHecomClienteAdAccountsOverview } from "@/lib/hecom/ad-accounts.server";
 import {
   formatBmBucketLabel,
-  isHecomBmBucketHiddenForCliente,
+  isHecomAccountHiddenForCliente,
 } from "@/lib/hecom/bm-bucket.shared";
 import { getHecomCliente } from "@/lib/hecom/clientes.server";
 import { resolveOrganizationIdForHecomCliente } from "@/lib/hecom/resolve-cliente-organization.server";
@@ -56,7 +56,7 @@ export async function GET(
         ? cliente.tiktokAccounts.filter(
             (a) =>
               a.syncEnabled !== false &&
-              !isHecomBmBucketHiddenForCliente(cliente.id, a.bmBucket),
+              !isHecomAccountHiddenForCliente(cliente.id, a),
           )
         : cliente?.tiktokAdvertiserId && cliente.tiktokSyncEnabled !== false
           ? [{ advertiserId: cliente.tiktokAdvertiserId }]

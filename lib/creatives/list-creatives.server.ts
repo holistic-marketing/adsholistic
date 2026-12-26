@@ -9,7 +9,11 @@ import type {
   CreativePublishDraftStatus,
   CreativeTikTokReviewStatus,
 } from "@/lib/creatives/types";
-import { formatBmBucketLabel } from "@/lib/hecom/bm-bucket.shared";
+import {
+  formatBmBucketLabel,
+  isHecomAccountHiddenForCliente,
+  resolveBmBucketFromBcId,
+} from "@/lib/hecom/bm-bucket.shared";
 import { cleanCreativeDisplayName } from "@/lib/creatives/clean-display-name";
 import {
   mediaKindFrom,
@@ -139,7 +143,15 @@ export async function listCreativeAccountOptions(
     );
   }
 
-  return rows.map((row) => ({
+  const visible = rows.filter(
+    (row) =>
+      !isHecomAccountHiddenForCliente(hecomClienteId, {
+        advertiserId: row.external_account_id as string | null,
+        bmBucket: resolveBmBucketFromBcId(row.external_business_id as string | null),
+      }),
+  );
+
+  return visible.map((row) => ({
     id: row.id as string,
     name: row.name as string,
     externalAccountId: (row.external_account_id as string | null) ?? null,

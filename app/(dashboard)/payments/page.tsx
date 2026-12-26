@@ -15,7 +15,7 @@ import { WalletAgreementMovements } from "@/features/payments/components/WalletA
 import { CREDIT_CARD_SIGNUP_ENABLED } from "@/lib/payments/credit-lock/credit-lock.server";
 import { getHecomClienteDashboard } from "@/lib/hecom/cliente-dashboard.server";
 import { getHecomClienteAdAccountsOverview } from "@/lib/hecom/ad-accounts.server";
-import { isHecomBmBucketHiddenForCliente } from "@/lib/hecom/bm-bucket.shared";
+import { isHecomAccountHiddenForCliente } from "@/lib/hecom/bm-bucket.shared";
 import { getSelectedHecomCliente, getActingAsCliente } from "@/lib/hecom/selected-cliente.server";
 import { reverseOrphanedAgencyBmBridges } from "@/lib/payments/cleanup-orphaned-agency-bridges.server";
 import {
@@ -139,7 +139,7 @@ async function PaymentsPage({
       ? cliente.tiktokAccounts.filter(
           (a) =>
             a.syncEnabled !== false &&
-            !isHecomBmBucketHiddenForCliente(cliente.id, a.bmBucket),
+            !isHecomAccountHiddenForCliente(cliente.id, a),
         )
       : cliente.tiktokAdvertiserId && cliente.tiktokSyncEnabled !== false
         ? [{ advertiserId: cliente.tiktokAdvertiserId }]
