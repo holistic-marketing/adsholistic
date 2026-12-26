@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
+import {
+  authClientIp,
+  authRateLimitMessage,
+  authRateRules,
+  consumeAuthRateLimit,
+} from "@/lib/auth/auth-rate-limit.server";
 import { requestHecomClientOtp } from "@/lib/auth/hecom-otp.server";
-import { HECOM_OTP_COOLDOWN_SECONDS } from "@/lib/auth/hecom-otp-email";
+import { HECOM_OTP_COOLDOWN_SECONDS, normalizeHecomOtpEmail } from "@/lib/auth/hecom-otp-email";
 import { logHecomOtp, maskEmail } from "@/lib/auth/hecom-otp-log.server";
 import { readOtpLookupToken } from "@/lib/auth/otp-lookup-token.server";
 
@@ -26,6 +32,14 @@ export async function POST(request: Request) {
 
   const emailMasked = maskEmail(email);
   logHecomOtp("info", "api_request_hit", { email: emailMasked, fromLookup });
+
+  const wait = await consumeAuthRateLimit(authRateRules.request(authClientIp(request), normalizeHecomOtpEmail(email)));
+  if (wait) {
+    return NextResponse.json(
+      { error: authRateLimitMessage(wait), retryAfterSec: wait },
+      { status: 429, headers: { "Retry-After": String(wait) } },
+    );
+  }
 
   const result = await requestHecomClientOtp({ email });
   if (!result.ok) {

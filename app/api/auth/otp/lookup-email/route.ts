@@ -1,4 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  authClientIp,
+  authRateLimitMessage,
+  authRateRules,
+  consumeAuthRateLimit,
+} from "@/lib/auth/auth-rate-limit.server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findHecomClientesByName } from "@/lib/hecom/clientes.server";
 import { normalizeHecomOtpEmail } from "@/lib/auth/hecom-otp-email";
@@ -81,6 +87,14 @@ export async function POST(request: Request) {
         error: `Escribe al menos ${MIN_NAME_LEN} letras (mejor nombre y apellido).`,
       },
       { status: 400 },
+    );
+  }
+
+  const wait = await consumeAuthRateLimit(authRateRules.lookup(authClientIp(request)));
+  if (wait) {
+    return NextResponse.json(
+      { error: authRateLimitMessage(wait), retryAfterSec: wait },
+      { status: 429, headers: { "Retry-After": String(wait) } },
     );
   }
 

@@ -1,4 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  authClientIp,
+  authRateLimitMessage,
+  authRateRules,
+  consumeAuthRateLimit,
+} from "@/lib/auth/auth-rate-limit.server";
+import { clerkLoginEnabled, clerkRoutes } from "@/lib/auth/clerk";
 import { registerHecomClientOtp } from "@/lib/auth/hecom-otp.server";
 import { isRegisterCountry } from "@/lib/auth/register-countries.shared";
 import { HECOM_OTP_COOLDOWN_SECONDS } from "@/lib/auth/hecom-otp-email";
@@ -6,6 +13,16 @@ import { logHecomOtp, maskEmail } from "@/lib/auth/hecom-otp-log.server";
 import { resolveSignupCode } from "@/lib/partners/partners.server";
 
 export async function POST(request: NextRequest) {
+  // El registro vive en Clerk (/sign-up, con antibot). Esta puerta antigua quedó abierta y
+  // por aquí entraron 87 cuentas falsas el 26/12/2026: solo funciona si Clerk está apagado.
+  if (clerkLoginEnabled()) {
+    logHecomOtp("warn", "api_register_closed", {});
+    return NextResponse.json(
+      { error: "Crea tu cuenta desde la página de registro.", nextPath: clerkRoutes.signUp },
+      { status: 410 },
+    );
+  }
+
   let body: {
     name?: string;
     dni?: string;
@@ -31,6 +48,14 @@ export async function POST(request: NextRequest) {
   const country = body?.country === undefined ? "PE" : body.country;
   if (!body || typeof body !== "object" || !isRegisterCountry(country)) {
     return NextResponse.json({ error: "Selecciona un país válido." }, { status: 400 });
+  }
+
+  const wait = await consumeAuthRateLimit(authRateRules.register(authClientIp(request)));
+  if (wait) {
+    return NextResponse.json(
+      { error: authRateLimitMessage(wait), retryAfterSec: wait },
+      { status: 429, headers: { "Retry-After": String(wait) } },
+    );
   }
 
   const emailMasked = maskEmail(body.email ?? "");
