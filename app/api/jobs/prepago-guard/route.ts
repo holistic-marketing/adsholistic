@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // Lectura de BM10/30 en TikTok + saldos + aviso a gerencia (de a dos por segundo).
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 function isAuthorized(request: Request): boolean {
   const auth = request.headers.get("authorization") ?? "";
@@ -32,6 +32,7 @@ export async function GET(request: Request) {
       incidents: result.incidents.length,
       alerted: result.alerted,
       alertReason: result.alertReason,
+      scanErrors: result.scanErrors,
     });
   } catch (error) {
     console.error("[prepago-guard] failed", error);
