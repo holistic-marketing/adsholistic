@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { DEFAULT_DEPOSIT_FEE_PERCENT } from "@/lib/payments/deposit-fee";
+import { isDisposableEmail } from "@/lib/auth/disposable-email";
 import {
   getRegisterCountry,
   isRegisterCountry,
@@ -515,6 +516,9 @@ export async function createHecomCliente(input: CreateHecomClienteInput): Promis
 
   if (!email.includes("@")) {
     return { ok: false, message: "Correo electrónico inválido.", code: "insert" };
+  }
+  if (isDisposableEmail(email)) {
+    return { ok: false, message: "Usa tu correo personal o de tu negocio: no aceptamos correos temporales.", code: "insert" };
   }
   const name = clienteNameOrEmailPrefix(input.name, email);
   const rawDoc = String(input.dni ?? "").trim();

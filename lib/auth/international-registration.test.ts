@@ -45,6 +45,7 @@ function registrationHarness() {
     react: { cache: (fn: unknown) => fn },
     "@/lib/payments/deposit-fee": { DEFAULT_DEPOSIT_FEE_PERCENT: 10 },
     "@/lib/auth/register-countries.shared": countries,
+    "@/lib/auth/disposable-email": { isDisposableEmail: (email: string) => email.endsWith("@mailto.plus") },
     "@/lib/hecom/backup.server": {
       getHecomClienteFromBackup: async () => null,
       listHecomClientesFromBackup: async () => null,
@@ -176,6 +177,7 @@ test("Hecom registration accepts foreign documents and validates country before 
     name: "Test Customer", email: "test@example.invalid", country: "ES", phone: "612345678", dni: "AB123456",
   })).ok, true);
   assert.equal(harness.inserts[0]?.dni, "ES-AB123456");
+  assert.equal((await harness.createClient({ email: "bot@mailto.plus", country: "PE", phone: "987654321" })).ok, false);
   assert.equal((await harness.createClient({
     email: "test@example.invalid", country: "ZZ", phone: "987654321",
   })).ok, false);
@@ -184,6 +186,7 @@ test("Hecom registration accepts foreign documents and validates country before 
 
 test("OTP endpoint rejects an explicit invalid country before invoking registration", async () => {
   let calls = 0;
+  let clerkOn = false;
   const route = loadServerModule<{ POST: (request: unknown) => Promise<Response> }>("app/api/auth/otp/register/route.ts", {
     "next/server": { NextResponse: { json: Response.json } },
     "@/lib/auth/hecom-otp.server": { registerHecomClientOtp: async () => { calls += 1; throw new Error("Registration must not run"); } },
@@ -191,10 +194,15 @@ test("OTP endpoint rejects an explicit invalid country before invoking registrat
     "@/lib/auth/hecom-otp-email": { HECOM_OTP_COOLDOWN_SECONDS: 30 },
     "@/lib/auth/hecom-otp-log.server": { logHecomOtp() {}, maskEmail: () => "masked" },
     "@/lib/partners/partners.server": { resolveSignupCode: async () => null },
+    "@/lib/auth/auth-rate-limit.server": {},
+    "@/lib/auth/clerk": { clerkLoginEnabled: () => clerkOn, clerkRoutes: { signUp: "/sign-up" } },
   });
   for (const country of ["ZZ", "", null]) {
     const response = await route.POST({ json: async () => ({ country, phone: "987654321" }) });
     assert.equal(response.status, 400);
   }
+  // Con Clerk encendido la puerta antigua está cerrada, aunque los datos sean válidos.
+  clerkOn = true;
+  assert.equal((await route.POST({ json: async () => ({ country: "PE", phone: "987654321" }) })).status, 410);
   assert.equal(calls, 0);
 });
