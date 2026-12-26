@@ -30,7 +30,10 @@ export function safePath(value: unknown): string {
       return path.replace(/\/[^/]+\/?$/, "/[redacted]").slice(0,512);
     }
     // Route segments may contain invitation/payment tokens. Keep the route, not the secret.
-    return path.split("/").map(segment => segment.length>32 ? "[redacted]" : segment).join("/").slice(0,512);
+    return path.split("/").map((segment, index, parts) =>
+      segment.length>32 || (segment.length>=16 && /[a-z]/i.test(segment) && /\d/.test(segment)) ||
+      /^(?:rastreo|tracking|token|invitation|reset-password)$/.test(parts[index-1] ?? "")
+        ? "[redacted]" : segment).join("/").slice(0,512);
   } catch { return "/[invalid]"; }
 }
 export function outcomeForStatus(status: number): SecurityOutcome {

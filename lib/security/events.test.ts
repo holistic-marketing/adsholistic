@@ -15,6 +15,8 @@ test("only platform metadata supplies location and IP; sensitive query is exclud
   assert.equal(requestEvidence(request, true).path, "/login");
   assert.equal(JSON.stringify(requestEvidence(request, true)).includes("SECRET"), false);
   assert.equal(safePath("/p/lo-pagado/short-token?code=123456"), "/p/lo-pagado/[redacted]");
+  assert.equal(safePath("/api/public/rastreo/short-token"), "/api/public/rastreo/[redacted]");
+  assert.equal(safePath("/api/tracking/short-id/ubicacion"), "/api/tracking/[redacted]/ubicacion");
 });
 
 test("edge ingestion allowlists project, environment and safe fields", () => {
