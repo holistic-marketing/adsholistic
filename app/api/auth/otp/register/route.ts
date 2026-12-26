@@ -1,9 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   authClientIp,
-  authRateLimitMessage,
   authRateRules,
-  consumeAuthRateLimit,
+  checkAuthRateLimit,
 } from "@/lib/auth/auth-rate-limit.server";
 import { clerkLoginEnabled, clerkRoutes } from "@/lib/auth/clerk";
 import { registerHecomClientOtp } from "@/lib/auth/hecom-otp.server";
@@ -50,13 +49,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Selecciona un país válido." }, { status: 400 });
   }
 
-  const wait = await consumeAuthRateLimit(authRateRules.register(authClientIp(request)));
-  if (wait) {
-    return NextResponse.json(
-      { error: authRateLimitMessage(wait), retryAfterSec: wait },
-      { status: 429, headers: { "Retry-After": String(wait) } },
-    );
-  }
+  const rateResponse = await checkAuthRateLimit(authRateRules.register(authClientIp(request)));
+  if (rateResponse) return rateResponse;
 
   const emailMasked = maskEmail(body.email ?? "");
   logHecomOtp("info", "api_register_hit", { email: emailMasked });

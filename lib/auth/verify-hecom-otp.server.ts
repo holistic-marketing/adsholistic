@@ -1,4 +1,5 @@
 import "server-only";
+import { isDisposableEmail } from "@/lib/auth/disposable-email";
 import { createServerClient } from "@supabase/ssr";
 import type { EmailOtpType, User } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
@@ -35,6 +36,9 @@ export async function verifyHecomOtpCode(input: {
   token: string;
 }): Promise<VerifyHecomOtpResult> {
   const email = normalizeHecomOtpEmail(input.email);
+  if (isDisposableEmail(email)) {
+    return { ok: false, error: "Este correo no está habilitado para ingresar.", status: 403 };
+  }
   const token = input.token.replace(/\D/g, "").slice(0, 6);
   const emailMasked = maskEmail(email);
 

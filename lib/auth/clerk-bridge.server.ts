@@ -1,4 +1,5 @@
 import "server-only";
+import { isDisposableEmail } from "@/lib/auth/disposable-email";
 import { createServerClient } from "@supabase/ssr";
 import type { User as ClerkUser } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
@@ -77,6 +78,7 @@ function verifiedPrimaryEmail(
   // (alias), sería OTRO correo y otra cuenta: se rechaza en vez de mapearlo.
   const email = primary.emailAddress.trim().toLowerCase();
   if (!email.includes("@")) return { ok: false, error: "clerk_email" };
+  if (isDisposableEmail(email)) return { ok: false, error: "not_allowed" };
   if (normalizeHecomOtpEmail(primary.emailAddress) !== email) {
     return { ok: false, error: "clerk_email_alias" };
   }

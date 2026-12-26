@@ -24,7 +24,7 @@
     "mailauth": "4.13.3",
     "mailparser": "3.9.26",
     "motion": "^12.42.2",
-    "next": "16.2.10",
+    "next": "16.5.3",
     "next-intl": "^4.14.3",
     "qrcode": "^1.5.4",
     "react": "19.2.4",
@@ -42,7 +42,7 @@
     "@types/react-dom": "^19",
     "@types/web-push": "^3.6.4",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "typescript": "^5"
   },

@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import {
   authClientIp,
-  authRateLimitMessage,
   authRateRules,
-  consumeAuthRateLimit,
+  checkAuthRateLimit,
 } from "@/lib/auth/auth-rate-limit.server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findHecomClientesByName } from "@/lib/hecom/clientes.server";
@@ -90,13 +89,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const wait = await consumeAuthRateLimit(authRateRules.lookup(authClientIp(request)));
-  if (wait) {
-    return NextResponse.json(
-      { error: authRateLimitMessage(wait), retryAfterSec: wait },
-      { status: 429, headers: { "Retry-After": String(wait) } },
-    );
-  }
+  const rateResponse = await checkAuthRateLimit(authRateRules.lookup(authClientIp(request)));
+  if (rateResponse) return rateResponse;
 
   const ip = clientIp(request);
   const rateKey = `lookup:${ip}`;

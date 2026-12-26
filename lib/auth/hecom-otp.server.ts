@@ -1,4 +1,5 @@
 import "server-only";
+import { isDisposableEmail } from "@/lib/auth/disposable-email";
 import {
   isDemoClienteEmail,
   isDemoGerenteEmail,
@@ -202,6 +203,9 @@ export async function requestHecomClientOtp(input: {
   }
 
   const email = normalizeEmail(input.email);
+  if (isDisposableEmail(email)) {
+    return { ok: false, error: "Este correo no está habilitado para ingresar.", status: 403 };
+  }
   if (!email.includes("@")) {
     logHecomOtp("warn", "request_invalid_email", {
       rawLen: input.email?.length ?? 0,

@@ -2,7 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logHecomOtp } from "@/lib/auth/hecom-otp-log.server";
 
-export type AuthRateRule = { key: string; max: number; windowSeconds: number };
+import { evaluateAuthRateLimit, authRateLimitResponse, type AuthRateRule } from "./auth-rate-limit";
 
 const HOUR = 3_600;
 
@@ -24,6 +24,9 @@ export const authRateRules = {
   register: (ip: string): AuthRateRule[] => [
     { key: `otp-register-ip:${ip}`, max: 5, windowSeconds: HOUR },
   ],
+  precheck: (ip: string): AuthRateRule[] => [
+    { key: `clerk-precheck:${ip}`, max: 20, windowSeconds: 60 },
+  ],
 };
 
 /** IP real: en Vercel estas cabeceras las escribe la plataforma, no el visitante. */
@@ -36,32 +39,23 @@ export function authClientIp(request: Request): string {
 
 /**
  * Suma un intento a cada regla (atómico en la base, resiste peticiones en paralelo).
- * Devuelve los segundos de espera si alguna se pasó, o null si puede seguir.
- * Si la base falla no se bloquea el acceso a los clientes: queda en el registro.
+ * Solo permite continuar si todos los contadores responden explícitamente con cero.
+ * Fallos de conexión, permisos, configuración o datos inválidos devuelven 503.
  */
-export async function consumeAuthRateLimit(rules: AuthRateRule[]): Promise<number | null> {
-  const admin = createAdminClient();
-  const waits = await Promise.all(
-    rules.map(async ({ key, max, windowSeconds }) => {
-      const { data, error } = await admin.rpc("consume_auth_rate_limit", {
-        p_key: key.slice(0, 320),
-        p_max: max,
-        p_window_seconds: windowSeconds,
-      });
-      if (error) {
-        logHecomOtp("error", "auth_rate_limit_failed", { error: error.message });
-        return 0;
-      }
-      return Number(data) || 0;
-    }),
-  );
-  const wait = Math.max(0, ...waits);
-  if (wait <= 0) return null;
-  logHecomOtp("warn", "auth_rate_limited", { rule: rules[0]?.key.split(":")[0] ?? "", retryAfterSec: wait });
-  return wait;
-}
-
-export function authRateLimitMessage(waitSeconds: number): string {
-  const minutes = Math.ceil(waitSeconds / 60);
-  return `Demasiados intentos. Espera ${minutes} ${minutes === 1 ? "minuto" : "minutos"} y vuelve a probar.`;
+export async function checkAuthRateLimit(rules: AuthRateRule[]): Promise<Response | null> {
+  const result = await evaluateAuthRateLimit(rules, async ({ key, max, windowSeconds }) => {
+    const { data, error } = await createAdminClient().rpc("consume_auth_rate_limit", {
+      p_key: key.slice(0, 320),
+      p_max: max,
+      p_window_seconds: windowSeconds,
+    }).abortSignal(AbortSignal.timeout(5_000));
+    if (error) throw error;
+    return data;
+  });
+  if (result.status !== "allowed") {
+    logHecomOtp(result.status === "unavailable" ? "error" : "warn",
+      result.status === "unavailable" ? "auth_rate_limit_failed" : "auth_rate_limited",
+      { rule: rules[0]?.key.split(":")[0] ?? "", retryAfterSec: result.retryAfterSec });
+  }
+  return authRateLimitResponse(result);
 }

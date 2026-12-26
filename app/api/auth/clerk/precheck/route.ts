@@ -4,55 +4,12 @@ import { clerkLoginEnabled } from "@/lib/auth/clerk";
 import { resolveHecomClientesForEmail } from "@/lib/auth/hecom-otp.server";
 import { logHecomOtp, maskEmail } from "@/lib/auth/hecom-otp-log.server";
 import { isStaffUser } from "@/lib/auth/staff.server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { authClientIp, authRateRules, checkAuthRateLimit } from "@/lib/auth/auth-rate-limit.server";
+import { isDisposableEmail } from "@/lib/auth/disposable-email";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Límite por IP (confirmar si un correo existe permite enumerarlos): 20 consultas por minuto.
- * Sin pausa entre intentos, para que corregir un correo mal escrito nunca dé 429.
- */
-const PRECHECK_WINDOW_SECONDS = 60;
-const PRECHECK_MAX_PER_WINDOW = 20;
 const NOT_REGISTERED = "Este correo no está registrado. Crea tu cuenta.";
-
-function clientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
-  }
-  return request.headers.get("x-real-ip")?.trim().slice(0, 64) || "unknown";
-}
-
-/**
- * Ventana fija por IP en hecom_otp_rate_limits (misma tabla que lookup-email):
- * `last_sent_at` = inicio de la ventana, `send_count` = consultas dentro de ella.
- */
-async function assertRateLimit(key: string): Promise<{ ok: boolean; retryAfterSec?: number }> {
-  const admin = createAdminClient();
-  const { data } = await admin
-    .from("hecom_otp_rate_limits")
-    .select("last_sent_at, send_count")
-    .eq("email", key)
-    .maybeSingle<{ last_sent_at: string; send_count: number }>();
-
-  const now = Date.now();
-  const windowStart = data?.last_sent_at ? Date.parse(data.last_sent_at) : 0;
-  const elapsed = (now - windowStart) / 1000;
-  const inWindow = Boolean(data) && elapsed < PRECHECK_WINDOW_SECONDS;
-
-  if (inWindow && (data?.send_count ?? 0) >= PRECHECK_MAX_PER_WINDOW) {
-    return { ok: false, retryAfterSec: Math.ceil(PRECHECK_WINDOW_SECONDS - elapsed) };
-  }
-  await admin.from("hecom_otp_rate_limits").upsert(
-    inWindow
-      ? { email: key, last_sent_at: data!.last_sent_at, send_count: (data?.send_count ?? 0) + 1 }
-      : { email: key, last_sent_at: new Date(now).toISOString(), send_count: 1 },
-    { onConflict: "email" },
-  );
-  return { ok: true };
-}
 
 /**
  * Antes de que Clerk envíe el código de /sign-in: solo staff o clientes en Hecom
@@ -80,12 +37,10 @@ export async function POST(request: Request) {
     );
   }
 
-  const rate = await assertRateLimit(`clerk-precheck:${clientIp(request)}`);
-  if (!rate.ok) {
-    return NextResponse.json(
-      { error: `Espera ${rate.retryAfterSec}s antes de intentar de nuevo.`, retryAfterSec: rate.retryAfterSec },
-      { status: 429 },
-    );
+  const rateResponse = await checkAuthRateLimit(authRateRules.precheck(authClientIp(request)));
+  if (rateResponse) return rateResponse;
+  if (isDisposableEmail(email)) {
+    return NextResponse.json({ error: NOT_REGISTERED }, { status: 403 });
   }
 
   let allowed = await isStaffUser(email);
@@ -112,7 +67,12 @@ export async function POST(request: Request) {
     const client = await clerkClient();
     const existing = await client.users.getUserList({ emailAddress: [email], limit: 1 });
     if (existing.data.length === 0) {
-      await client.users.createUser({ emailAddress: [email], skipPasswordRequirement: true });
+      // Reserve the CRM identity; only the email-code flow may verify ownership.
+      await client.users.createUser({
+        emailAddress: [email],
+        emailAddressIdentificationStatus: ["reserved"],
+        skipPasswordRequirement: true,
+      });
       logHecomOtp("info", "clerk_precheck_user_created", { email: maskEmail(email) });
     }
   } catch (error) {
