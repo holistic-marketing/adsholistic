@@ -95,11 +95,18 @@ const AUDIT_ACTION = "prepago_guard.run";
 const PREVIEW_ACTION = "prepago_guard.preview_sent";
 const PREVIEW_TO = ["lizarzaburusebastian046@gmail.com"];
 
+/**
+ * El guardián estuvo caído del 01/12 al 26/12/2026 (TikTok rechazaba el BM30 y eso
+ * cortaba toda la revisión). Vuelve en solo aviso, sin escribir en TikTok para nadie,
+ * hasta que gerencia revise lo acumulado. Para volver a corregir: poner en false.
+ */
+const REVIEW_ONLY_AFTER_OUTAGE = true;
+
 export type PrepagoGuardMode = "alert" | "enforce";
 
 function resolveGuardMode(): PrepagoGuardMode {
   const env = String(process.env.PREPAGO_GUARD_MODE ?? "").trim().toLowerCase();
-  if (env === "pause") return "alert";
+  if (REVIEW_ONLY_AFTER_OUTAGE || env === "pause") return "alert";
   if (Date.now() >= RULE_ENFORCE_FROM) return "enforce";
   return env === "alert" ? "alert" : "enforce";
 }
@@ -157,6 +164,8 @@ export type PrepagoGuardResult = {
   incidents: PrepagoGuardIncident[];
   alerted: boolean;
   alertReason: string;
+  /** BM que no se pudieron revisar en esta corrida. */
+  scanErrors: string[];
 };
 
 function round2(value: number): number {
@@ -237,13 +246,17 @@ async function scanBc(bm: string, bcId: string, token: string): Promise<TikTokBu
   return out;
 }
 
+function scanErrorText(error: unknown): string {
+  return error instanceof Error ? error.message.slice(0, 300) : String(error);
+}
+
 export async function runPrepagoGuard(
   options: { notify?: boolean; record?: boolean; apply?: boolean } = {},
 ): Promise<PrepagoGuardResult> {
   // notify/record en false = prueba local: solo detecta, no avisa ni registra.
   const notify = options.notify !== false;
   const record = options.record !== false;
-  const apply = options.apply ?? notify;
+  const apply = !REVIEW_ONLY_AFTER_OUTAGE && (options.apply ?? notify);
   const token = serverEnv.tiktokAccessToken.trim();
   if (!token) throw new Error("Falta TIKTOK_ACCESS_TOKEN para leer presupuestos.");
 
@@ -311,9 +324,18 @@ export async function runPrepagoGuard(
   }
 
   const tiktokRows: TikTokBudgetRow[] = [];
+  // Un BM que TikTok rechaza no debe dejar sin control a los demás.
+  const scanErrors: string[] = [];
+  let scannedBms = 0;
   for (const bm of SHARED_BUCKETS) {
     const bcId = HECOM_BM_BUCKET_TO_BC[bm];
-    if (bcId) tiktokRows.push(...(await scanBc(bm, bcId, token)));
+    if (!bcId) continue;
+    try {
+      tiktokRows.push(...(await scanBc(bm, bcId, token)));
+      scannedBms += 1;
+    } catch (error) {
+      scanErrors.push(scanErrorText(error));
+    }
   }
 
   const incidents: PrepagoGuardIncident[] = [];
@@ -351,10 +373,18 @@ export async function runPrepagoGuard(
   }
 
   // BM200/300: recargas directas en el BC que no vinieron de una asignación de Ads.
-  for (const i of await findDirectRecharges(byAdvertiser, token)) {
-    clientesSeen.set(i.hecomClienteId, i.clienteName);
-    incidents.push(i);
+  // Se leen juntos o nada: con un solo BM, un traspaso entre ambos parecería recarga directa.
+  try {
+    for (const i of await findDirectRecharges(byAdvertiser, token)) {
+      clientesSeen.set(i.hecomClienteId, i.clienteName);
+      incidents.push(i);
+    }
+    scannedBms += 1;
+  } catch (error) {
+    scanErrors.push(scanErrorText(error));
   }
+  if (scannedBms === 0) throw new Error(scanErrors.join(" | ") || "No se pudo revisar ningún BM.");
+  if (scanErrors.length) console.warn("[prepago-guard] partial_scan", scanErrors);
 
   // Red de seguridad: en Ads nadie debe ser crédito sin aprobación de gerencia.
   // Hoy no existe crédito aprobado en Ads, así que cualquier caso es un error.
@@ -388,6 +418,7 @@ export async function runPrepagoGuard(
     metadata: {
       mode,
       scanned_advertisers: tiktokRows.length,
+      scan_errors: scanErrors,
       ads_clientes: clientesSeen.size,
       incidents_count: incidents.length,
       incidents_hash: incidentsHash(incidents.filter((i) => !isResolved(i))),
@@ -405,6 +436,7 @@ export async function runPrepagoGuard(
     incidents,
     alerted,
     alertReason: reason,
+    scanErrors,
   };
 }
 
