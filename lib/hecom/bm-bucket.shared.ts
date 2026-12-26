@@ -38,7 +38,11 @@ export function isHecomBmBucketHiddenForCliente(
 }
 
 /** Cuentas ocultas en UI por cliente Hecom (advertiser_id) — ops. No toca saldos ni TikTok. */
-const HIDDEN_ADVERTISERS_BY_CLIENTE: Record<string, readonly string[]> = {};
+const HIDDEN_ADVERTISERS_BY_CLIENTE: Record<string, readonly string[]> = {
+  // 2026-12-26: por solicitud del usuario, ocultar solo la 207 antigua.
+  // TikTok confirma que Jair no tiene acceso; conservar registros y saldos.
+  "c3ff2542-c90d-411e-9483-5bcf3afb5b19": ["7711757169917689874"],
+};
 
 /** True si esa cuenta no debe listarse al cliente, por su BM o por su ID. */
 export function isHecomAccountHiddenForCliente(
