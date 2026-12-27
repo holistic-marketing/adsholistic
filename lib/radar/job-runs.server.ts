@@ -7,7 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * lo ya hecho, y no rehacer una corrida que ya terminó.
  */
 
-export type RadarJobName = "discovery" | "ad-daily" | "liveness";
+export type RadarJobName = "discovery" | "ad-daily" | "ad-daily-backfill" | "liveness";
 export type RadarJobStatus = "running" | "partial" | "complete" | "failed";
 
 export type RadarJobRun = {
