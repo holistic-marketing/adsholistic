@@ -5,6 +5,7 @@ import { clerkConfigured } from "@/lib/auth/clerk";
 import { completeClerkLoginToHolistic } from "@/lib/auth/clerk-bridge.server";
 import { routes } from "@/config/routes";
 import { serverEnv } from "@/lib/env/env.server";
+import { isValidSsoState, RP_SSO_COOKIE } from "@/lib/realprofit/sso-contract";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,18 @@ function decodeCookie(value: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** Si el login empezó en Real Profit COD, vuelve allá (salvo que falte completar la cuenta). */
+function resumeRealProfitLogin(request: NextRequest, response: NextResponse) {
+  const state = request.cookies.get(RP_SSO_COOKIE)?.value;
+  if (!state) return;
+  response.cookies.delete(RP_SSO_COOKIE);
+  const destination = new URL(response.headers.get("location") ?? "/", serverEnv.appUrl);
+  if (!isValidSsoState(state) || destination.pathname === routes.accountSetup) return;
+  const resume = new URL("/api/realprofit/sso", serverEnv.appUrl);
+  resume.searchParams.set("state", state);
+  response.headers.set("location", resume.toString());
 }
 
 /**
@@ -43,7 +56,11 @@ async function handleGET(request: NextRequest) {
     referralCode: decodeCookie(request.cookies.get("vv_referral_code")?.value),
     visitorId: request.cookies.get("ah_vid")?.value ?? null,
   });
-  if (result.ok) { securityOutcome("success"); return result.response; }
+  if (result.ok) {
+    securityOutcome("success");
+    resumeRealProfitLogin(request, result.response);
+    return result.response;
+  }
   securityOutcome("rejected");
 
   if (sessionId) {

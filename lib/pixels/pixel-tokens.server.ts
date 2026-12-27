@@ -43,11 +43,28 @@ export async function listActivePixelTokens(hecomClienteId: string): Promise<Pix
   }));
 }
 
+/**
+ * Píxeles cuyo token vigente ya mandó eventos, sea de quien sea: el token es uno por píxel,
+ * así que en un píxel compartido crear otro cortaría también el envío de los demás.
+ */
+export async function pixelCodesWithTokenInUse(pixelCodes: string[]): Promise<Set<string>> {
+  if (pixelCodes.length === 0) return new Set();
+  const { data, error } = await createAdminClient()
+    .from("tiktok_pixel_tokens")
+    .select("pixel_code")
+    .in("pixel_code", pixelCodes)
+    .is("revoked_at", null)
+    .gt("events_sent", 0);
+  if (error) throw new Error(error.message);
+  return new Set((data ?? []).map((r) => String(r.pixel_code)));
+}
+
 /** Crea un token nuevo para el píxel y anula el anterior. Devuelve el token una sola vez. */
 export async function createPixelToken(input: {
   hecomClienteId: string;
   pixelRowId: string;
-  userId: string;
+  /** null: lo pidió Real Profit COD en nombre del cliente. */
+  userId: string | null;
 }): Promise<{ token: string; info: PixelTokenInfo }> {
   const admin = createAdminClient();
   const { data: pixel, error } = await admin

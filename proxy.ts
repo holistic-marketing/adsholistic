@@ -292,6 +292,8 @@ export const config = {
     // Logout y demás APIs de auth: pasan por clerkMiddleware para que auth() pueda
     // revocar la sesión de Clerk en el servidor.
     "/api/auth/:path*",
+    // Lee la sesión para entrar a Real Profit COD con la cuenta de Ads Holistic.
+    "/api/realprofit/sso",
     "/admin/:path*",
   ],
 };
