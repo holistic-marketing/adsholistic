@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { shiftYmd, todayYmdInTz } from "@/lib/hecom/gasto-date";
 import { runAdDailySync } from "@/lib/radar/ad-daily-sync.server";
+import { runAdDailyBackfill } from "@/lib/radar/ad-daily-backfill.server";
 import { guardRadarJob, RADAR_JOB_BUDGET_MS, radarJobError } from "@/lib/radar/job-route.server";
 import { runLaunchOptimizer } from "@/lib/campaigns/launch-optimizer.server";
 
@@ -38,7 +39,16 @@ async function run(request: Request) {
         error: error instanceof Error ? error.message : "optimizer_failed",
       }));
     }
-    return NextResponse.json({ ok: true, ...result, optimizer });
+    // Con el día al corriente, el tiempo que sobra rellena los días viejos que faltan.
+    let backfill: Awaited<ReturnType<typeof runAdDailyBackfill>> | { error: string } | null = null;
+    if (!requested && !onlyAdvertiserIds.length && result.advertisersPending === 0) {
+      backfill = await runAdDailyBackfill({ to: date, deadlineMs }).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : "backfill_failed";
+        console.warn("[radar] ad_daily_backfill_failed", { message });
+        return { error: message };
+      });
+    }
+    return NextResponse.json({ ok: true, ...result, optimizer, backfill });
   } catch (error) {
     return radarJobError(error, "ad_daily");
   }

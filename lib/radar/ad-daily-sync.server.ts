@@ -15,11 +15,11 @@ import { prioritizeAdvertisers, type AdDailyRow } from "@/lib/radar/ad-daily-par
  * escribir. Reanudable: guarda en radar_job_runs qué anunciantes ya terminó.
  */
 
-const CONCURRENCY = 3;
+export const CONCURRENCY = 3;
 /** Gasto en estos días = cuenta activa: se sincroniza antes que las demás. */
 const ACTIVE_DAYS = 7;
 /** Pausa ante un límite de TikTok antes de seguir con las cuentas que faltan. */
-const RATE_LIMIT_PAUSE_MS = 45_000;
+export const RATE_LIMIT_PAUSE_MS = 45_000;
 /** Días que se vuelven a sincronizar en cada corrida, terminando en `date`. */
 export const RESYNC_DAYS = 3;
 
@@ -64,6 +64,40 @@ function toDbRow(row: AdDailyRow, hecomClienteId: string, video?: { videoId: str
   };
 }
 
+/** Reporte de una cuenta → radar_ad_daily. Devuelve las filas escritas. */
+export async function syncAdvertiserDays(input: {
+  accessToken: string;
+  advertiserId: string;
+  startDate: string;
+  endDate: string;
+  /** Cliente dueño de la cuenta en esa fecha; null = no se guarda. */
+  ownerAt: (statDate: string) => string | null;
+}): Promise<number> {
+  const { accessToken, advertiserId, startDate, endDate } = input;
+  const report = await fetchAdDailyReport({ accessToken, advertiserId, startDate, endDate });
+  const rows = report.flatMap((row) => {
+    const owner = input.ownerAt(row.statDate);
+    return owner ? [{ row, owner }] : [];
+  });
+  if (rows.length === 0) return 0;
+  const videos = await fetchAdVideoIds({
+    accessToken,
+    advertiserId,
+    adIds: rows.map(({ row }) => row.adId),
+  }).catch(() => new Map<string, { videoId: string | null; tiktokItemId: string | null }>());
+  const admin = createAdminClient();
+  for (const part of chunk(rows, 500)) {
+    const { error } = await admin
+      .from("radar_ad_daily")
+      .upsert(
+        part.map(({ row, owner }) => toDbRow(row, owner, videos.get(row.adId))),
+        { onConflict: "advertiser_id,ad_id,stat_date" },
+      );
+    if (error) throw new Error(`radar_ad_daily: ${error.message}`);
+  }
+  return rows.length;
+}
+
 export async function runAdDailySync(input: {
   /** Último día del rango (normalmente ayer en Lima); también es la llave de la corrida. */
   date: string;
@@ -100,7 +134,6 @@ export async function runAdDailySync(input: {
   );
 
   const { token } = await resolveTikTokFinanceAccessToken();
-  const admin = createAdminClient();
   const errors: AdDailySyncResult["errors"] = [];
   let rowsWritten = 0;
   let stoppedByRateLimit = false;
@@ -108,30 +141,13 @@ export async function runAdDailySync(input: {
   const syncPending = () =>
     forEachUntil(all.filter((id) => !done.has(id)), CONCURRENCY, input.deadlineMs, async (advertiserId) => {
       try {
-        const rows = await fetchAdDailyReport({
+        rowsWritten += await syncAdvertiserDays({
           accessToken: token,
           advertiserId,
           startDate,
           endDate: input.date,
+          ownerAt: () => byAdvertiser.get(advertiserId) ?? null,
         });
-        if (rows.length > 0) {
-          const videos = await fetchAdVideoIds({
-            accessToken: token,
-            advertiserId,
-            adIds: rows.map((r) => r.adId),
-          }).catch(() => new Map<string, { videoId: string | null; tiktokItemId: string | null }>());
-          const hecomClienteId = byAdvertiser.get(advertiserId)!;
-          for (const part of chunk(rows, 500)) {
-            const { error } = await admin
-              .from("radar_ad_daily")
-              .upsert(
-                part.map((r) => toDbRow(r, hecomClienteId, videos.get(r.adId))),
-                { onConflict: "advertiser_id,ad_id,stat_date" },
-              );
-            if (error) throw new Error(`radar_ad_daily: ${error.message}`);
-          }
-          rowsWritten += rows.length;
-        }
         done.add(advertiserId);
       } catch (error) {
         // Una cuenta que TikTok rechaza (suspendida, sin permiso) no frena al
