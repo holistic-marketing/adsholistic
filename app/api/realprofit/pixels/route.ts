@@ -1,5 +1,6 @@
 import { createPixelToken, pixelCodesWithTokenInUse } from "@/lib/pixels/pixel-tokens.server";
 import { listStoredPixelsForCliente } from "@/lib/pixels/tiktok-pixels.server";
+import { importClientPixels } from "@/lib/realprofit/client-pixels.server";
 import { authorizeRealProfitApi, rpJson } from "@/lib/realprofit/sso.server";
 
 export const runtime = "nodejs";
@@ -20,12 +21,15 @@ export async function POST(request: Request) {
   } | null;
 
   try {
+    // También los que el cliente creó por su cuenta en TikTok o Shopify.
+    if (body?.action === "list") await importClientPixels(clienteId);
     const stored = await listStoredPixelsForCliente({ organizationId: "", hecomClienteId: clienteId });
     // Un píxel compartido tiene una fila por cuenta: se muestra una sola vez.
     const byCode = new Map(
       stored.filter((p) => p.pixelCode).reverse().map((p) => [p.pixelCode!, p]),
     );
 
+    const byShopify = new Set(stored.filter((p) => p.managedByShopify).map((p) => p.pixelCode));
     const inUse = await pixelCodesWithTokenInUse([...byCode.keys()]);
 
     if (body?.action === "list") {
@@ -36,6 +40,7 @@ export async function POST(request: Request) {
           pixelCode: p.pixelCode,
           status: p.status,
           tokenInUse: inUse.has(p.pixelCode!),
+          managedByShopify: byShopify.has(p.pixelCode),
         })),
       });
     }
@@ -48,6 +53,16 @@ export async function POST(request: Request) {
         return rpJson(
           {
             error: "Este píxel ya recibe eventos con otro token. Si lo conectas aquí, el anterior deja de funcionar.",
+            code: "token_in_use",
+          },
+          409,
+        );
+      }
+      // Mismo code que arriba: Real Profit ya pide confirmación con ese y muestra el texto.
+      if (byShopify.has(pixel.pixelCode) && body.replace !== true) {
+        return rpJson(
+          {
+            error: "Shopify ya manda las compras de este píxel. Si también lo conectas aquí, TikTok puede contarlas doble.",
             code: "token_in_use",
           },
           409,

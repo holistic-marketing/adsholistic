@@ -172,6 +172,7 @@ const apiRequest = (body: unknown, c = "cliente-1", p = "rp-api") => new Request
 test("píxeles: solo los del cliente del token y sin cortar uno en uso", async () => {
   const created: unknown[] = [];
   const asked: string[] = [];
+  const imported: string[] = [];
   const { POST } = load<{ POST: (r: Request) => Promise<Response> }>("app/api/realprofit/pixels/route.ts", {
     "@/lib/pixels/pixel-tokens.server": {
       pixelCodesWithTokenInUse: async () => new Set(["CODE_B"]),
@@ -185,13 +186,20 @@ test("píxeles: solo los del cliente del token y sin cortar uno en uso", async (
           { id: "a2", name: "A", pixelCode: "CODE_A", status: "active" },
           { id: "b", name: "B", pixelCode: "CODE_B", status: "active" },
           { id: "c", name: "C", pixelCode: null, status: "active" },
+          { id: "s", name: "S", pixelCode: "CODE_S", status: "active", managedByShopify: true },
         ];
       },
     },
+    "@/lib/realprofit/client-pixels.server": { importClientPixels: async (id: string) => void imported.push(id) },
     "@/lib/realprofit/sso.server": ssoServer,
   });
   const list = await (await POST(apiRequest({ action: "list" }))).json();
-  assert.deepEqual(list.pixels.map((p: { id: string; tokenInUse: boolean }) => [p.id, p.tokenInUse]), [["a", false], ["b", true]]);
+  assert.deepEqual(list.pixels.map((p: { id: string; tokenInUse: boolean }) => [p.id, p.tokenInUse]), [["a", false], ["b", true], ["s", false]]);
+  assert.deepEqual(imported, ["cliente-1"]);
+  // Shopify ya manda las compras: se pide confirmación con el mismo código.
+  const shopify = await POST(apiRequest({ action: "connect", pixelRowId: "s" }));
+  assert.equal(shopify.status, 409);
+  assert.equal((await shopify.json()).code, "token_in_use");
   assert.equal((await POST(apiRequest({ action: "connect", pixelRowId: "ajeno" }))).status, 404);
   assert.equal((await POST(apiRequest({ action: "connect", pixelRowId: "b" }))).status, 409);
   assert.equal(created.length, 0);

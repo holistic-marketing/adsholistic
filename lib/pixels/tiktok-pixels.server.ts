@@ -10,6 +10,7 @@ import {
   type TikTokPixelRecord,
 } from "@/lib/integrations/tiktok/pixel.server";
 import { listHolisticBcAdvertisersCachedFirst, resolveBcIdForHecomBucket } from "@/lib/integrations/tiktok/bc-advertisers.server";
+import { isShopifyPartner } from "@/lib/integrations/tiktok/pixel-events.shared";
 import { serverEnv } from "@/lib/env/env.server";
 import { createPixelInPixelBc, linkTikTokPixelWithRetry, PIXEL_BC_ID } from "@/lib/integrations/tiktok/pixel-bc-owner.server";
 
@@ -24,6 +25,8 @@ export type StoredTikTokPixel = {
   status: string;
   pixelCategory: string | null;
   eventsJson: unknown;
+  /** Shopify ya manda las compras de este píxel (app de TikTok en la tienda). */
+  managedByShopify: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -40,6 +43,9 @@ function mapStored(row: Record<string, unknown>): StoredTikTokPixel {
     status: String(row.status ?? "active"),
     pixelCategory: row.pixel_category ? String(row.pixel_category) : null,
     eventsJson: row.events_json ?? [],
+    managedByShopify: isShopifyPartner(
+      (row.metadata as Record<string, unknown> | null | undefined)?.partner_name,
+    ),
     createdAt: String(row.created_at ?? ""),
     updatedAt: String(row.updated_at ?? ""),
   };
@@ -267,7 +273,11 @@ export async function syncPixelsFromTikTok(input: {
         pixel,
         createdBy: input.userId,
         eventsJson: prev?.events_json ?? undefined,
-        metadata: { ...prevMeta, synced_at: new Date().toISOString() },
+        metadata: {
+          ...prevMeta,
+          partner_name: pixel.raw.partner_name ?? null,
+          synced_at: new Date().toISOString(),
+        },
       }),
     );
   }
@@ -522,6 +532,17 @@ export async function setupCodEventsForStoredPixel(input: {
     ((data as { metadata?: Record<string, unknown> }).metadata ?? {})
       .owner_advertiser_id ?? "",
   ).trim();
+  // Con la app de TikTok en Shopify las compras ya llegan: otra regla las contaría doble.
+  const { pixels: remote } = await listTikTokPixels({
+    advertiserId: stored.advertiserId,
+    organizationId,
+  });
+  if (isShopifyPartner(remote.find((p) => p.pixelId === stored.pixelId)?.raw.partner_name)) {
+    throw new Error(
+      "Shopify ya manda los eventos de este píxel. No hace falta activarlos: las compras se contarían doble.",
+    );
+  }
+
   const ev = await createTikTokPixelEvents({
     advertiserId: ownerAdvertiserId || stored.advertiserId,
     pixelId: stored.pixelId,

@@ -234,8 +234,8 @@ export interface CreatePixelEventsResult {
 }
 
 /**
- * Registra eventos estándar. Usa rules URL CONTAINS "/" (siempre true en sitio)
- * porque TikTok Measurement suele exigir al menos una regla por evento.
+ * Registra eventos con una regla de dirección web cada uno (TikTok exige al menos una).
+ * La regla tiene que ser propia del evento: con "/" cada visita contaba como compra.
  */
 export async function createTikTokPixelEvents(input: {
   advertiserId: string;
@@ -246,6 +246,7 @@ export async function createTikTokPixelEvents(input: {
     name: string;
     eventType: string;
     statisticType?: string;
+    urlContains: string;
   }>;
 }): Promise<CreatePixelEventsResult> {
   const advertiserId = input.advertiserId.trim();
@@ -261,6 +262,7 @@ export async function createTikTokPixelEvents(input: {
           name: d.name,
           eventType: d.eventType,
           statisticType: d.statisticType,
+          urlContains: d.urlContains,
         }));
 
   // Schema TikTok Measurement (pixel/event/create):
@@ -276,7 +278,7 @@ export async function createTikTokPixelEvents(input: {
         variable: "PAGE_URL",
         operator: "OPERATORTYPE_CONTAINS",
         trigger: "TRIGGERTYPE_PAGEVIEW",
-        value: "/",
+        value: d.urlContains,
       },
     ],
   }));
