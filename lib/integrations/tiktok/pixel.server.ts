@@ -176,6 +176,32 @@ export async function listTikTokPixels(input: {
   };
 }
 
+/** ¿El píxel ya registró compras en los últimos 14 días, por la vía que sea? */
+export async function pixelReceivesPurchases(input: {
+  advertiserId: string;
+  pixelId: string;
+}): Promise<boolean> {
+  const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+  const data = await tiktokJson<{
+    list?: Array<{ statistics?: Array<{ pixel_event_type?: string; total_count?: number | string }> }>;
+  }>({
+    path: "/pixel/event/stats/",
+    method: "GET",
+    accessToken: await resolveAccessToken(),
+    query: {
+      advertiser_id: input.advertiserId,
+      pixel_ids: JSON.stringify([input.pixelId]),
+      date_range: JSON.stringify({ start_date: day(14), end_date: day(1) }),
+    },
+  });
+  return (data.list ?? []).some((p) =>
+    (p.statistics ?? []).some(
+      (s) =>
+        ["SHOPPING", "ON_WEB_ORDER"].includes(s.pixel_event_type ?? "") && Number(s.total_count) > 0,
+    ),
+  );
+}
+
 export async function createTikTokPixel(input: {
   advertiserId: string;
   pixelName: string;
