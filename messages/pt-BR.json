@@ -2364,7 +2364,7 @@
     "step1Title": "1. Copie o código base",
     "step1Body": "Se seu site não tem campo de Pixel ID, cole este código dentro de '<head>' em todas as páginas.",
     "step2Title": "2. Ative os eventos",
-    "step2Body": "Deixa prontos no TikTok os 14 eventos padrão (ver produto, carrinho, pagamento, pedido, compra, cadastro, formulário e mais) para otimizar suas campanhas.",
+    "step2Body": "Deixa prontos no TikTok os eventos de ver produto, busca, início de pagamento e compra para otimizar suas campanhas. Não use se você conectou o TikTok pela Shopify.",
     "eventsOn": "Ativos",
     "eventsOff": "Pendente",
     "activate": "Ativar eventos",
