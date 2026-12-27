@@ -1,3 +1,4 @@
+import { pixelReceivesPurchases } from "@/lib/integrations/tiktok/pixel.server";
 import { createPixelToken, pixelCodesWithTokenInUse } from "@/lib/pixels/pixel-tokens.server";
 import { listStoredPixelsForCliente } from "@/lib/pixels/tiktok-pixels.server";
 import { importClientPixels } from "@/lib/realprofit/client-pixels.server";
@@ -67,6 +68,25 @@ export async function POST(request: Request) {
           },
           409,
         );
+      }
+      // Lo instalado a mano en la tienda también manda compras y no se ve como "de Shopify".
+      // Real Profit conecta solo el único píxel libre: sin este freno se contarían doble.
+      if (body.replace !== true) {
+        const purchases = await pixelReceivesPurchases({
+          advertiserId: pixel.advertiserId,
+          pixelId: pixel.pixelId,
+        }).catch(() => null);
+        if (purchases !== false) {
+          return rpJson(
+            {
+              error: purchases
+                ? "Este píxel ya recibe las compras de tu tienda. Si también lo conectas aquí, TikTok puede contarlas doble."
+                : "No pudimos comprobar si este píxel ya recibe compras. Si ya funciona en tu tienda, no lo conectes aquí: se contarían doble.",
+              code: "token_in_use",
+            },
+            409,
+          );
+        }
       }
       const created = await createPixelToken({
         hecomClienteId: clienteId,
