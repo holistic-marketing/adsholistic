@@ -268,6 +268,7 @@ export async function reverseWalletAdjust(input: {
   journalId: string;
   reason: string;
   actor: Actor;
+  organizationId?: string;
 }): Promise<{ afterCents: number }> {
   const clienteId = cleanId(input.clienteId, "Cliente");
   const journalId = cleanId(input.journalId, "Ajuste");
@@ -296,7 +297,7 @@ export async function reverseWalletAdjust(input: {
   if (original.status === "reversed") throw new Error("Ese ajuste ya fue revertido.");
   if (original.status !== "posted") throw new Error("Ese ajuste no está vigente.");
 
-  const state = await getClienteWalletState(clienteId);
+  const state = await getClienteWalletState(clienteId, input.organizationId);
   if (state.walletId !== original.wallet_id) throw new Error("Ese ajuste es de otra cartera.");
   const amountCents = Number(original.amount_cents);
   const wasGive = original.journal_type === "manual_wallet_credit";

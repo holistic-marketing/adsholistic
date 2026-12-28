@@ -26,6 +26,8 @@ export async function GET(request: Request) {
       ok: true,
       scanned: result.scanned,
       recovered: result.recovered,
+      advanced: result.advanced,
+      settled: result.settled.length,
       held: result.held.length,
       retained: result.retained.length,
       skipped: result.skipped,

@@ -2,6 +2,10 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createNotificationBestEffort } from "@/lib/notifications/create-notification.server";
 import { reclaimFromAdAccountWithTikTok } from "@/lib/payments/reclaim-with-tiktok.server";
+import { draftBanNotice, summarizeAdvancesForStaff } from "@/lib/payments/ban-notice-ai.server";
+import { getAdvertiserBudgetSnapshot, transferBcFundsToAdvertiser } from "@/lib/integrations/tiktok/bc-finance.server";
+import { resolveFundingBcForAdvertiser } from "@/lib/payments/resolve-funding-bc.server";
+import { usdCentsToTikTokCashAmount } from "@/lib/payments/tiktok-transfer-amount";
 import { isRecord } from "@/lib/records";
 
 /**
@@ -24,15 +28,38 @@ const MIN_RECLAIM_CENTS = 100;
 const MAX_GENERIC_ATTEMPTS = 3;
 /** Espera entre intentos para la misma cuenta. */
 const RETRY_AFTER_MS = 60 * 60 * 1000;
+const SYSTEM_ACTOR_ADVANCE = "system:ban-advance";
+/** Tope por cuenta que se adelanta solo desde la BM (decidido por gerencia 2026-12-28). */
+const ADVANCE_CAP_CENTS = 20_000;
+/** Freno de seguridad: máximo adelantado solo en 24 h entre todas las cuentas; lo demás espera a gerencia. */
+const ADVANCE_DAILY_CAP_CENTS = 100_000;
+/** Con 3 o más adelantos en una corrida se avisa a gerencia con un resumen. */
+const ADVANCE_FLAG_COUNT = 3;
+const MAX_CLAWBACK_FAILURES = 5;
 
 type AutoReclaimState = {
   /** legacy_skip: ya estaba baneada antes de activar esto (2026-11-19); no se toca. */
-  status: "recovered" | "hold" | "retained" | "retrying" | "legacy_skip";
+  status:
+    | "recovered"
+    | "hold"
+    | "retained"
+    | "retrying"
+    | "legacy_skip"
+    /** Cuenta baneada: el saldo ya se adelantó a la cartera desde la BM; el cash sigue en TikTok. */
+    | "advanced"
+    /** La cuenta se reactivó y el cash adelantado ya volvió a la BM. */
+    | "settled"
+    /** Reactivada pero TikTok no dejó devolver el cash a la BM (se reintenta cada hora). */
+    | "clawback_failed";
   attempts: number;
   last_attempt_at: string;
   last_error?: string | null;
   recovered_cents?: number;
   retained_notified_at?: string | null;
+  advanced_cents?: number;
+  advanced_at?: string;
+  advance_journal_id?: string;
+  clawed_back_cents?: number;
 };
 
 type Candidate = {
@@ -47,6 +74,8 @@ type Candidate = {
 export type AutoReclaimRunResult = {
   scanned: number;
   recovered: Array<{ adAccountId: string; cents: number }>;
+  advanced: Array<{ adAccountId: string; cents: number }>;
+  settled: string[];
   held: string[];
   retained: string[];
   skipped: number;
@@ -174,7 +203,7 @@ async function emailStaffRetained(account: Candidate, cents: number, reason: str
     if (advertiserId) rows.splice(2, 0, ["ID TikTok", advertiserId]);
     const html = `<div style="font-family:system-ui,sans-serif;color:#1c1917;max-width:560px">
 <h2 style="margin:0 0 8px;font-size:18px">Saldo retenido por TikTok</h2>
-<p style="margin:0 0 16px;color:#57534e;font-size:14px">La cuenta se baneó y TikTok no soltó el saldo sin gastar. No se acreditó nada en la cartera del cliente; ya se le avisó que soporte lo atiende.</p>
+<p style="margin:0 0 16px;color:#57534e;font-size:14px">La cuenta se baneó y TikTok no soltó el saldo sin gastar. Este monto no se acreditó en la cartera del cliente; ya se le avisó que soporte lo atiende.</p>
 <table style="border-collapse:collapse;font-size:14px;width:100%">${rows
       .map(([k, v]) => `<tr><td style="padding:6px 12px 6px 0;color:#78716c;white-space:nowrap">${k}</td><td style="padding:6px 0;font-weight:600">${escapeHtml(v)}</td></tr>`)
       .join("")}</table>
@@ -205,6 +234,249 @@ async function emailStaffRetained(account: Candidate, cents: number, reason: str
     }
   } catch (err) {
     console.error("[auto-reclaim] staff email failed", account.id, err);
+  }
+}
+
+
+async function advancedLast24hCents(): Promise<number> {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await createAdminClient()
+    .from("audit_logs")
+    .select("metadata")
+    .eq("action", "ad_account.auto_reclaim.advanced")
+    .gte("created_at", since)
+    .limit(500);
+  return (data ?? []).reduce((sum, row) => {
+    const cents = isRecord(row.metadata) ? Number(row.metadata.cents) : 0;
+    return sum + (Number.isFinite(cents) ? cents : 0);
+  }, 0);
+}
+
+type AccountFacts = { bcId: string; advertiserId: string; hecomClienteId: string | null };
+
+async function loadAccountFacts(account: Candidate): Promise<AccountFacts | null> {
+  const { data } = await createAdminClient()
+    .from("ad_accounts")
+    .select("external_account_id, external_business_id, metadata")
+    .eq("id", account.id)
+    .maybeSingle();
+  const advertiserId = String(data?.external_account_id ?? "").trim();
+  if (!advertiserId) return null;
+  const hecomClienteId =
+    isRecord(data?.metadata) && data.metadata.hecom_cliente_id
+      ? String(data.metadata.hecom_cliente_id).trim() || null
+      : null;
+  const bc = await resolveFundingBcForAdvertiser({
+    rawBusinessId: String(data?.external_business_id ?? "").trim(),
+    advertiserId,
+    hecomClienteId,
+    organizationId: account.organization_id,
+  });
+  const bcId = bc.bcId.trim();
+  if (!bcId) return null;
+  return { bcId, advertiserId, hecomClienteId };
+}
+
+async function tiktokCashCents(account: Candidate, facts: AccountFacts): Promise<number | null> {
+  const snap = await getAdvertiserBudgetSnapshot({
+    bcId: facts.bcId,
+    advertiserId: facts.advertiserId,
+    organizationId: account.organization_id,
+  });
+  if (!snap) return null;
+  const usdValue = snap.validCashBalance ?? snap.cashBalance ?? 0;
+  return Math.max(0, Math.round(usdValue * 100));
+}
+
+/**
+ * Cuenta baneada y TikTok no suelta el saldo: se lo adelantamos a la cartera desde la BM
+ * (hasta el tope). El cash queda en TikTok; si la cuenta se reactiva se devuelve a la BM.
+ * Reglas fijas: aquí no interviene ningún modelo de IA.
+ */
+async function advanceFromBm(
+  account: Candidate,
+  attemptAt: string,
+  prev: AutoReclaimState | null,
+  result: AutoReclaimRunResult,
+  error: string,
+): Promise<boolean> {
+  try {
+    const facts = await loadAccountFacts(account);
+    if (!facts) return false;
+    const cash = await tiktokCashCents(account, facts);
+    if (cash == null) return false; // sin lectura de TikTok no se adelanta nada
+    const room = ADVANCE_DAILY_CAP_CENTS - (await advancedLast24hCents());
+    const advance = Math.min(account.available_cents, cash, ADVANCE_CAP_CENTS, room);
+    if (advance < MIN_RECLAIM_CENTS) return false;
+
+    const done = await reclaimFromAdAccountWithTikTok({
+      organizationId: account.organization_id,
+      adAccountId: account.id,
+      amountCents: advance,
+      requestedBy: SYSTEM_ACTOR_ADVANCE,
+      idempotencyKey: `ban-advance:${account.id}:${advance}`,
+      forceLedgerOnly: true,
+    });
+
+    await saveState(account, {
+      status: "advanced",
+      attempts: 0,
+      last_attempt_at: attemptAt,
+      last_error: error.slice(0, 300),
+      recovered_cents: prev?.recovered_cents ?? 0,
+      advanced_cents: (prev?.advanced_cents ?? 0) + done.amountCents,
+      advanced_at: attemptAt,
+      advance_journal_id: done.journalId,
+      clawed_back_cents: prev?.clawed_back_cents ?? 0,
+    });
+    await audit(account, "ad_account.auto_reclaim.advanced", {
+      cents: done.amountCents,
+      journal_id: done.journalId,
+      tiktok_cash_cents: cash,
+      cap_cents: ADVANCE_CAP_CENTS,
+      remainder_cents: Math.max(0, account.available_cents - done.amountCents),
+    });
+    const notice = await draftBanNotice("advanced", { account: account.name, amount: usd(done.amountCents) });
+    await createNotificationBestEffort({
+      organizationId: account.organization_id,
+      title: notice.title,
+      body: notice.body,
+      type: "ad_account_balance_advanced",
+      data: { ad_account_id: account.id, amount_cents: done.amountCents, url: "/payments" },
+    });
+    result.advanced.push({ adAccountId: account.id, cents: done.amountCents });
+
+    const remainder = account.available_cents - done.amountCents;
+    if (remainder >= MIN_RECLAIM_CENTS) {
+      await emailStaffRetained(
+        account,
+        remainder,
+        "tiktok_punished",
+        `Se adelantó ${usd(done.amountCents)} (tope por cuenta ${usd(ADVANCE_CAP_CENTS)}). El resto necesita aprobación de gerencia.`,
+      );
+    }
+    return true;
+  } catch (err) {
+    console.error("[auto-reclaim] advance failed", account.id, err);
+    return false;
+  }
+}
+
+/**
+ * Cuentas con saldo adelantado que TikTok reactivó: el cash que volvió a quedar en la cuenta
+ * regresa a la BM (sin tocar la cartera) para no duplicar el dinero.
+ */
+async function settleReactivated(result: AutoReclaimRunResult): Promise<void> {
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("ad_accounts")
+    .select("id, organization_id, name, external_account_id, metadata, status")
+    .neq("status", "disabled")
+    .or("metadata->auto_reclaim->>status.eq.advanced,metadata->auto_reclaim->>status.eq.clawback_failed")
+    .limit(MAX_PER_RUN);
+  for (const row of data ?? []) {
+    const meta = isRecord(row.metadata) ? row.metadata : {};
+    const state = readState(meta);
+    if (!state || (state.status !== "advanced" && state.status !== "clawback_failed")) continue;
+    const account: Candidate = {
+      id: row.id,
+      organization_id: row.organization_id,
+      name: row.name,
+      advertiser_id: row.external_account_id ?? null,
+      metadata: meta,
+      available_cents: 0,
+    };
+    const attemptAt = new Date().toISOString();
+    try {
+      const facts = await loadAccountFacts(account);
+      if (!facts) throw new Error("Falta bc_id o advertiser_id para devolver el saldo a la BM.");
+      const cash = await tiktokCashCents(account, facts);
+      if (cash == null) throw new Error("No se pudo leer el saldo de TikTok.");
+      const pending = Math.max(0, (state.advanced_cents ?? 0) - (state.clawed_back_cents ?? 0));
+      const claw = Math.min(pending, cash);
+      let clawed = 0;
+      if (claw >= MIN_RECLAIM_CENTS) {
+        await transferBcFundsToAdvertiser({
+          organizationId: account.organization_id,
+          bcId: facts.bcId,
+          advertiserId: facts.advertiserId,
+          cashAmount: usdCentsToTikTokCashAmount(claw),
+          requestId: `bc:ban-clawback:${account.id}:${state.advanced_at ?? "x"}:${claw}`,
+          transferType: "REFUND",
+        });
+        clawed = claw;
+      }
+      await saveState(account, {
+        ...state,
+        status: "settled",
+        attempts: 0,
+        last_attempt_at: attemptAt,
+        last_error: null,
+        clawed_back_cents: (state.clawed_back_cents ?? 0) + clawed,
+      });
+      await audit(account, "ad_account.auto_reclaim.clawback", {
+        cents: clawed,
+        advanced_cents: state.advanced_cents ?? 0,
+        tiktok_cash_cents: cash,
+      });
+      if (clawed > 0) {
+        const notice = await draftBanNotice("clawback", { account: account.name, amount: usd(clawed) });
+        await createNotificationBestEffort({
+          organizationId: account.organization_id,
+          title: notice.title,
+          body: notice.body,
+          type: "ad_account_balance_clawback",
+          data: { ad_account_id: account.id, amount_cents: clawed, url: "/payments" },
+        });
+      }
+      result.settled.push(account.id);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const attempts = (state.status === "clawback_failed" ? state.attempts : 0) + 1;
+      await saveState(account, { ...state, status: "clawback_failed", attempts, last_attempt_at: attemptAt, last_error: message.slice(0, 300) });
+      await audit(account, "ad_account.auto_reclaim.clawback_failed", { attempts, error: message.slice(0, 300) });
+      if (attempts === MAX_CLAWBACK_FAILURES) {
+        await emailStaffRetained(
+          account,
+          state.advanced_cents ?? 0,
+          "repeated_failure",
+          `La cuenta se reactivó pero no se pudo devolver a la BM el saldo adelantado: ${message}`,
+        );
+      }
+    }
+  }
+}
+
+/** Resumen a gerencia cuando hubo varios adelantos juntos (Sonnet solo redacta el resumen). */
+async function emailStaffAdvanceSummary(result: AutoReclaimRunResult): Promise<void> {
+  try {
+    const { resolveManualPaymentManagerEmails } = await import("@/lib/email/manual-payment-notify.server");
+    const { sendTransactionalEmail } = await import("@/lib/email/email.server");
+    const managers = await resolveManualPaymentManagerEmails();
+    const total = result.advanced.reduce((n, a) => n + a.cents, 0);
+    const lines = result.advanced.map((a) => `Cuenta ${a.adAccountId}: ${usd(a.cents)}`);
+    lines.push(`Total adelantado en esta corrida: ${usd(total)}`);
+    const summary = await summarizeAdvancesForStaff(lines);
+    const subject = `Adelantos de saldo por cuentas baneadas: ${result.advanced.length} cuentas · ${usd(total)}`;
+    const html = `<div style="font-family:system-ui,sans-serif;color:#1c1917;max-width:560px"><h2 style="margin:0 0 8px;font-size:18px">Adelantos desde la BM</h2><p style="white-space:pre-line;font-size:14px">${escapeHtml(summary)}</p></div>`;
+    for (let i = 0; i < managers.length; i += 2) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 1000));
+      await Promise.allSettled(
+        managers.slice(i, i + 2).map((to) =>
+          sendTransactionalEmail({
+            to,
+            subject,
+            html,
+            text: summary,
+            templateKey: "ad_account.balance_advanced.staff",
+            idempotencyKey: `email:auto_advance_summary:${new Date().toISOString().slice(0, 13)}:${to}`,
+            metadata: { advanced: result.advanced.length, total_cents: total },
+          }),
+        ),
+      );
+    }
+  } catch (err) {
+    console.error("[auto-reclaim] advance summary email failed", err);
   }
 }
 
@@ -306,6 +578,7 @@ async function processAccount(
     }
 
     const punished = /abnormal state/i.test(message);
+    if (punished && (await advanceFromBm(account, attemptAt, prev, result, message))) return;
     if (punished || attempts >= MAX_GENERIC_ATTEMPTS) {
       await saveState(account, {
         status: "retained",
@@ -353,6 +626,8 @@ async function clearReactivated(): Promise<void> {
     .limit(200);
   for (const row of data ?? []) {
     if (!isRecord(row.metadata)) continue;
+    const st = readState(row.metadata)?.status;
+    if (st === "advanced" || st === "clawback_failed") continue; // primero hay que devolver el cash a la BM
     const { auto_reclaim: _drop, ...rest } = row.metadata;
     void _drop;
     await admin.from("ad_accounts").update({ metadata: rest }).eq("id", row.id);
@@ -360,7 +635,8 @@ async function clearReactivated(): Promise<void> {
 }
 
 export async function runAutoReclaimBanned(): Promise<AutoReclaimRunResult> {
-  const result: AutoReclaimRunResult = { scanned: 0, recovered: [], held: [], retained: [], skipped: 0 };
+  const result: AutoReclaimRunResult = { scanned: 0, recovered: [], advanced: [], settled: [], held: [], retained: [], skipped: 0 };
+  await settleReactivated(result).catch((error) => console.warn("[auto-reclaim] settle failed", error));
   await clearReactivated().catch((error) => console.warn("[auto-reclaim] clear failed", error));
   const candidates = (await loadCandidates()).slice(0, MAX_PER_RUN);
   result.scanned = candidates.length;
@@ -371,6 +647,7 @@ export async function runAutoReclaimBanned(): Promise<AutoReclaimRunResult> {
       console.error("[auto-reclaim] account failed", account.id, error);
     }
   }
+  if (result.advanced.length >= ADVANCE_FLAG_COUNT) await emailStaffAdvanceSummary(result);
   // Rastro de cada corrida (también cuando no hay nada que hacer).
   await createAdminClient()
     .from("audit_logs")
@@ -380,6 +657,8 @@ export async function runAutoReclaimBanned(): Promise<AutoReclaimRunResult> {
       metadata: {
         scanned: result.scanned,
         recovered: result.recovered.length,
+        advanced: result.advanced.length,
+        settled: result.settled.length,
         held: result.held.length,
         retained: result.retained.length,
         skipped: result.skipped,
