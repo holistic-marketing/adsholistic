@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createNotificationBestEffort } from "@/lib/notifications/create-notification.server";
 import { reclaimFromAdAccountWithTikTok } from "@/lib/payments/reclaim-with-tiktok.server";
 import { draftBanNotice, summarizeAdvancesForStaff } from "@/lib/payments/ban-notice-ai.server";
+import { isSuspendedRefundError } from "@/lib/integrations/tiktok/suspended-refund";
 import { getAdvertiserBudgetSnapshot, transferBcFundsToAdvertiser } from "@/lib/integrations/tiktok/bc-finance.server";
 import { resolveFundingBcForAdvertiser } from "@/lib/payments/resolve-funding-bc.server";
 import { usdCentsToTikTokCashAmount } from "@/lib/payments/tiktok-transfer-amount";
@@ -36,6 +37,8 @@ const ADVANCE_DAILY_CAP_CENTS = 100_000;
 /** Con 3 o más adelantos en una corrida se avisa a gerencia con un resumen. */
 const ADVANCE_FLAG_COUNT = 3;
 const MAX_CLAWBACK_FAILURES = 5;
+/** Desde aquí rige el adelanto. Lo retenido antes no se adelanta solo. */
+const ADVANCE_SINCE = Date.parse("2026-12-28T16:49:00Z");
 
 type AutoReclaimState = {
   /** legacy_skip: ya estaba baneada antes de activar esto (2026-11-19); no se toca. */
@@ -56,6 +59,8 @@ type AutoReclaimState = {
   last_error?: string | null;
   recovered_cents?: number;
   retained_notified_at?: string | null;
+  /** Ya se intentó adelantar y no se pudo (tope diario, sin lectura de TikTok…): la ve gerencia. */
+  advance_tried?: boolean;
   advanced_cents?: number;
   advanced_at?: string;
   advance_journal_id?: string;
@@ -314,7 +319,8 @@ async function advanceFromBm(
       adAccountId: account.id,
       amountCents: advance,
       requestedBy: SYSTEM_ACTOR_ADVANCE,
-      idempotencyKey: `ban-advance:${account.id}:${advance}`,
+      // Con la hora: un segundo baneo por el mismo monto es otro adelanto.
+      idempotencyKey: `ban-advance:${account.id}:${attemptAt.slice(0, 13)}:${advance}`,
       forceLedgerOnly: true,
     });
 
@@ -480,6 +486,16 @@ async function emailStaffAdvanceSummary(result: AutoReclaimRunResult): Promise<v
   }
 }
 
+/** Retenida por no reconocer el aviso de suspensión, sin haber intentado el adelanto que le tocaba. */
+function missedAdvance(state: AutoReclaimState): boolean {
+  return (
+    state.status === "retained" &&
+    !state.advance_tried &&
+    Date.parse(state.retained_notified_at ?? "") >= ADVANCE_SINCE &&
+    isSuspendedRefundError(state.last_error ?? "")
+  );
+}
+
 async function processAccount(
   account: Candidate,
   result: AutoReclaimRunResult,
@@ -488,7 +504,13 @@ async function processAccount(
   const now = Date.now();
 
   // Ya retenida y avisada (soporte la atiende) o baneada antes de activar esto.
-  if (prev?.status === "retained" || prev?.status === "legacy_skip") {
+  // Ya adelantada: el tope es por cuenta y el resto lo aprueba gerencia; no se vuelve a adelantar.
+  if (
+    (prev?.status === "retained" && !missedAdvance(prev)) ||
+    prev?.status === "legacy_skip" ||
+    prev?.status === "advanced" ||
+    prev?.status === "clawback_failed"
+  ) {
     result.skipped += 1;
     return;
   }
@@ -577,7 +599,7 @@ async function processAccount(
       return;
     }
 
-    const punished = /abnormal state/i.test(message);
+    const punished = isSuspendedRefundError(message);
     if (punished && (await advanceFromBm(account, attemptAt, prev, result, message))) return;
     if (punished || attempts >= MAX_GENERIC_ATTEMPTS) {
       await saveState(account, {
@@ -587,6 +609,7 @@ async function processAccount(
         last_error: message.slice(0, 300),
         recovered_cents: prev?.recovered_cents ?? 0,
         retained_notified_at: attemptAt,
+        advance_tried: punished,
       });
       await audit(account, "ad_account.auto_reclaim.retained", {
         cents: account.available_cents,
