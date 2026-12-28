@@ -82,6 +82,7 @@ export function isTikTokBcFundingEnabled(): boolean {
 }
 
 function formatTransferError(input: {
+  transferType?: "RECHARGE" | "REFUND";
   code: number | null;
   message: string;
   tiktokRequestId: string | null;
@@ -118,6 +119,9 @@ function formatTransferError(input: {
   }
 
   if (/abnormal state|cannot be used for top-up|banned|suspended/i.test(input.message)) {
+    if (input.transferType === "REFUND") {
+      return "TikTok no deja sacar el saldo mientras esta cuenta esté suspendida. El dinero no se perdió: sigue en la cuenta. Apela la suspensión y, cuando TikTok la reactive, recupéralo desde aquí.";
+    }
     return "Esta cuenta ads no puede recibir saldo ahora (puede estar suspendida). Prueba con otra cuenta Aprobada.";
   }
 
@@ -543,6 +547,7 @@ export async function transferBcFundsToAdvertiser(
     }
     throw new Error(
       formatTransferError({
+        transferType,
         code: json.code ?? null,
         message: detail,
         tiktokRequestId,
