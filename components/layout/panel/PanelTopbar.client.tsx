@@ -114,6 +114,10 @@ function Crumbs() {
   );
 }
 
+/** Sin www: la cookie del ingreso vive en el dominio raíz. Real Profit vuelve a pedir permiso aquí. */
+const REALPROFIT_VIEW_READY = process.env.NEXT_PUBLIC_REALPROFIT_VIEW === "1";
+const REALPROFIT_VIEW_URL = "https://realprofitcod.com/api/auth/holistic/start?mode=view";
+
 /* --- Cliente en contexto (equipo) o aviso de vista de cliente ------------- */
 
 function ClienteContext() {
@@ -125,10 +129,17 @@ function ClienteContext() {
 
   if (panel.actingAsCliente && cliente) {
     return (
-      <span className="panel-badge tone-accent" title={ts("clientViewBadge")}>
-        <PanelIcon name="eye" className="size-3" />
-        <span className="max-md:hidden">{ts("clientViewBadge")}</span>
-      </span>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="panel-badge tone-accent" title={ts("clientViewBadge")}>
+          <PanelIcon name="eye" className="size-3" />
+          <span className="max-md:hidden">{ts("clientViewBadge")}</span>
+        </span>
+        {REALPROFIT_VIEW_READY && panel.sessionPersona === "super_admin" ? (
+          <a className="panel-btn panel-btn--sm" href={REALPROFIT_VIEW_URL} target="_blank" rel="noopener">
+            {ts("viewInRealProfit")}
+          </a>
+        ) : null}
+      </div>
     );
   }
 

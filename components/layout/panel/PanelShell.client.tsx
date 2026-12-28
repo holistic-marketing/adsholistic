@@ -24,7 +24,7 @@ import { PanelRail as Rail } from "./PanelRail.client";
 import { PanelTopbar } from "./PanelTopbar.client";
 import { PanelCommandPalette } from "./PanelCommandPalette.client";
 import { PerfReporter } from "./PerfReporter.client";
-import { PanelClientPicker } from "./PanelClientPicker.client";
+import { loadPickerClientes, PanelClientPicker } from "./PanelClientPicker.client";
 
 const FloatingSupportStack = dynamic(
   () => import("@/components/floating/FloatingSupportStack.client").then((m) => m.FloatingSupportStack),
@@ -73,6 +73,13 @@ export function PanelShell({
 
   const isStaff = sessionPersona !== "cliente";
   const navigation = useMemo(() => navigationFor(persona, { showAlliances }), [persona, showAlliances]);
+
+  // La lista de «Elige un cliente» se adelanta cuando el panel ya cargó: al abrirla está lista.
+  useEffect(() => {
+    if (!isStaff) return;
+    const timer = window.setTimeout(() => void loadPickerClientes().catch(() => undefined), 1200);
+    return () => window.clearTimeout(timer);
+  }, [isStaff]);
 
   // Al navegar se cierra el menú del celular.
   const [lastPath, setLastPath] = useState(pathname);

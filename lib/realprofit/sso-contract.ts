@@ -28,12 +28,15 @@ export function signRpToken(secret: string, data: Record<string, unknown>): stri
   return `${payload}.${hmac(secret, payload).toString("base64url")}`;
 }
 
-/** Cliente Hecom de una llamada servidor→servidor de Real Profit (p:"rp-api"), o null. */
+/**
+ * Cliente Hecom de una llamada servidor→servidor de Real Profit (p:"rp-api"), o null.
+ * `v:1` = la pide una vista de solo lectura del equipo (p:"view"), no el cliente.
+ */
 export function verifyRpApiToken(
   secret: string,
   authorization: string | null | undefined,
   nowMs = Date.now(),
-): string | null {
+): { clienteId: string; viewOnly: boolean } | null {
   const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? "")?.[1];
   if (!secret || !token) return null;
   const parts = token.split(".");
@@ -48,7 +51,7 @@ export function verifyRpApiToken(
     const now = nowMs / 1000;
     // Vida corta obligatoria: 2 min, con margen por relojes distintos.
     if (data.exp <= now || data.exp > now + RP_TOKEN_TTL_SECONDS + 60) return null;
-    return data.c.trim();
+    return { clienteId: data.c.trim(), viewOnly: data.v === 1 };
   } catch {
     return null;
   }

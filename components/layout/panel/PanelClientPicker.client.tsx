@@ -45,6 +45,23 @@ export function PanelClientPicker({
 
 // La lista se pide una vez por sesión de la pestaña.
 let cache: ClienteRow[] | null = null;
+let pending: Promise<ClienteRow[]> | null = null;
+
+/** Pide la lista, o se suma al pedido que ya está en camino. El panel del equipo la adelanta al cargar. */
+export function loadPickerClientes(): Promise<ClienteRow[]> {
+  if (cache) return Promise.resolve(cache);
+  pending ??= fetch("/api/clientes?brief=1", { credentials: "include", cache: "no-store" })
+    .then((res) => res.json())
+    .then((json: { ok?: boolean; clients?: ClienteRow[] }) => {
+      if (!json.ok || !json.clients) throw new Error("clientes");
+      cache = json.clients;
+      return cache;
+    })
+    .finally(() => {
+      pending = null;
+    });
+  return pending;
+}
 
 /** Buscador con la lista de clientes. Se usa en el diálogo y en las páginas que piden un cliente. */
 export function ClientPickerList({
@@ -65,16 +82,9 @@ export function ClientPickerList({
   useEffect(() => {
     if (cache) return;
     let cancelled = false;
-    fetch("/api/clientes", { credentials: "include", cache: "no-store" })
-      .then((res) => res.json())
-      .then((json: { ok?: boolean; clients?: ClienteRow[] }) => {
-        if (cancelled) return;
-        if (!json.ok || !json.clients) {
-          setState({ status: "error" });
-          return;
-        }
-        cache = json.clients;
-        setState({ status: "ready", clients: json.clients });
+    loadPickerClientes()
+      .then((clients) => {
+        if (!cancelled) setState({ status: "ready", clients });
       })
       .catch(() => {
         if (!cancelled) setState({ status: "error" });

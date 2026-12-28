@@ -25,6 +25,8 @@ export function realProfitSsoCallbackUrl(input: {
   email: string;
   name: string;
   state: string;
+  /** "view": alguien del equipo mira el panel del cliente sin poder cambiar nada. */
+  purpose?: "sso" | "view";
 }): URL | null {
   const secret = linkSecret();
   if (!secret) return null;
@@ -33,7 +35,7 @@ export function realProfitSsoCallbackUrl(input: {
     "t",
     signRpToken(secret, {
       c: input.clienteId,
-      p: "sso",
+      p: input.purpose ?? "sso",
       e: input.email.trim().toLowerCase(),
       n: input.name.slice(0, 120),
       s: input.state,
@@ -52,15 +54,16 @@ export function realProfitLoginErrorUrl(code: RpSsoErrorCode): URL {
 /** Autoriza una llamada servidor→servidor de Real Profit. */
 export function authorizeRealProfitApi(
   request: Request,
-): { clienteId: string } | { response: NextResponse } {
-  const clienteId = verifyRpApiToken(linkSecret(), request.headers.get("authorization"));
-  if (!clienteId) {
+): { clienteId: string; viewOnly: boolean } | { response: NextResponse } {
+  const auth = verifyRpApiToken(linkSecret(), request.headers.get("authorization"));
+  if (!auth) {
     return { response: rpJson({ error: "No autorizado.", code: "unauthorized" }, 401) };
   }
-  if (!realProfitEnabledFor(clienteId)) {
+  // El equipo puede mirar a un cliente antes de activarlo.
+  if (!auth.viewOnly && !realProfitEnabledFor(auth.clienteId)) {
     return { response: rpJson({ error: "Aún no habilitado para este cliente.", code: "not_enabled" }, 403) };
   }
-  return { clienteId };
+  return auth;
 }
 
 export function rpJson(body: Record<string, unknown>, status = 200): NextResponse {
