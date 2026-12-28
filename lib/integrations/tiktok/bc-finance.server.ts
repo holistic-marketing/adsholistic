@@ -5,6 +5,7 @@ import {
   parseTikTokMaxTransferOutCents,
   TikTokTransferOutCappedError,
 } from "@/lib/integrations/tiktok/transfer-out-cap";
+import { SUSPENDED_REFUND_MESSAGE } from "@/lib/integrations/tiktok/suspended-refund";
 
 interface TikTokApiResponse<T> {
   code?: number;
@@ -120,7 +121,7 @@ function formatTransferError(input: {
 
   if (/abnormal state|cannot be used for top-up|banned|suspended/i.test(input.message)) {
     if (input.transferType === "REFUND") {
-      return "TikTok no deja sacar el saldo mientras esta cuenta esté suspendida. El dinero no se perdió: sigue en la cuenta. Apela la suspensión y, cuando TikTok la reactive, recupéralo desde aquí.";
+      return SUSPENDED_REFUND_MESSAGE;
     }
     return "Esta cuenta ads no puede recibir saldo ahora (puede estar suspendida). Prueba con otra cuenta Aprobada.";
   }
