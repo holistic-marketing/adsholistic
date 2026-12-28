@@ -13,7 +13,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   const auth = authorizeRealProfitApi(request);
   if ("response" in auth) return auth.response;
-  const { clienteId } = auth;
+  const { clienteId, viewOnly } = auth;
 
   const body = (await request.json().catch(() => null)) as {
     action?: unknown;
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
 
   try {
     // También los que el cliente creó por su cuenta en TikTok o Shopify.
-    if (body?.action === "list") await importClientPixels(clienteId);
+    if (body?.action === "list" && !viewOnly) await importClientPixels(clienteId);
     const stored = await listStoredPixelsForCliente({ organizationId: "", hecomClienteId: clienteId });
     // Un píxel compartido tiene una fila por cuenta: se muestra una sola vez.
     const byCode = new Map(
@@ -47,6 +47,7 @@ export async function POST(request: Request) {
     }
 
     if (body?.action === "connect") {
+      if (viewOnly) return rpJson({ error: "Vista de solo lectura.", code: "read_only" }, 403);
       const pixel = stored.find((p) => p.id === body.pixelRowId && p.pixelCode);
       if (!pixel) return rpJson({ error: "Píxel no encontrado.", code: "not_found" }, 404);
       // Crear un token anula el anterior: si ya manda eventos, el cliente debe confirmarlo.

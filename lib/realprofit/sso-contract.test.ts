@@ -14,7 +14,8 @@ const STATE = "abcdefghijklmnop1234";
 
 test("la API solo acepta tokens rp-api vigentes y bien firmados", () => {
   const ok = { c: "cliente-1", p: "rp-api", exp };
-  assert.equal(verifyRpApiToken(SECRET, bearer(ok), NOW), "cliente-1");
+  assert.deepEqual(verifyRpApiToken(SECRET, bearer(ok), NOW), { clienteId: "cliente-1", viewOnly: false });
+  assert.deepEqual(verifyRpApiToken(SECRET, bearer({ ...ok, v: 1 }), NOW), { clienteId: "cliente-1", viewOnly: true });
   assert.equal(verifyRpApiToken(SECRET, bearer(ok, "otro"), NOW), null);
   assert.equal(verifyRpApiToken("", bearer(ok, ""), NOW), null);
   assert.equal(verifyRpApiToken(SECRET, null, NOW), null);
@@ -114,7 +115,8 @@ const ssoServer = load<Record<string, unknown>>("lib/realprofit/sso.server.ts", 
 type Session = { id: string; email: string; name: string; emailConfirmed: boolean; profileStatus: string; isStaff: boolean } | null;
 const user = { id: "u1", email: "Ana@Tienda.com", name: "Ana", emailConfirmed: true, profileStatus: "active", isStaff: false };
 
-async function sso(session: Session, clienteId: string | null, state = STATE) {
+const viewed: unknown[] = [];
+async function sso(session: Session, clienteId: string | null, state = STATE, view?: { acting: boolean; audit?: boolean }) {
   const { GET } = load<{ GET: (r: unknown) => Promise<FakeNextResponse> }>("app/api/realprofit/sso/route.ts", {
     "next/server": nextServer,
     "@/lib/auth/clerk": { clerkLoginEnabled: () => true, clerkRoutes: { signIn: "/sign-in" } },
@@ -122,12 +124,19 @@ async function sso(session: Session, clienteId: string | null, state = STATE) {
     "@/lib/admin/allowlist": { userIsAllowedAdmin: () => false },
     "@/config/routes": { routes: { login: "/login" } },
     "@/lib/env/env.server": { serverEnv: { appUrl: "https://www.adsholistic.com" } },
-    "@/lib/hecom/selected-cliente.server": { getSelectedHecomCliente: async () => (clienteId ? { id: clienteId, name: "Tienda" } : null) },
+    "@/lib/hecom/selected-cliente.server": {
+      getSelectedHecomCliente: async () => (clienteId ? { id: clienteId, name: "Tienda" } : null),
+      getActingAsCliente: async () => view?.acting ?? false,
+    },
+    "@/lib/payments/funding-roles.server": { isPaymentsSuperAdminEmail: (e: string) => e === "duena@holistic.com" },
+    "@/lib/realprofit/view-audit.server": {
+      recordRealProfitView: async (...args: unknown[]) => { viewed.push(args); return view?.audit ?? true; },
+    },
     "@/lib/realprofit/sso.server": ssoServer,
     "@/lib/realprofit/sso-contract": contract,
     "@/lib/security/audit.server": audit,
   });
-  const response = await GET({ nextUrl: new URL(`https://www.adsholistic.com/api/realprofit/sso?state=${encodeURIComponent(state)}`) });
+  const response = await GET({ nextUrl: new URL(`https://www.adsholistic.com/api/realprofit/sso?state=${encodeURIComponent(state)}${view ? "&view=1" : ""}`) });
   return { response, location: new URL(response.headers.get("location")!) };
 }
 
@@ -164,9 +173,31 @@ test("nunca entrega token a quien no corresponde", async () => {
   }
 });
 
-const apiRequest = (body: unknown, c = "cliente-1", p = "rp-api") => new Request("https://www.adsholistic.com/api", {
+test("ver como cliente: solo super admin, en vista de cliente y con registro", async () => {
+  const boss = { ...user, id: "jefa", email: "duena@holistic.com", isStaff: true };
+  // cliente-2 aún no está activado: el equipo igual puede mirarlo.
+  const { location } = await sso(boss, "cliente-2", STATE, { acting: true });
+  const data = JSON.parse(Buffer.from(location.searchParams.get("t")!.split(".")[0]!, "base64url").toString());
+  assert.deepEqual([data.p, data.c, data.e], ["view", "cliente-2", "duena@holistic.com"]);
+  assert.equal(viewed.length, 1);
+
+  const denied: Array<[Session, { acting: boolean; audit?: boolean } | undefined, string]> = [
+    [boss, undefined, "staff"],
+    [boss, { acting: false }, "no_cliente"],
+    [boss, { acting: true, audit: false }, "unavailable"],
+    [{ ...user, isStaff: true }, { acting: true }, "staff"],
+    [user, { acting: true }, "not_enabled"],
+  ];
+  for (const [session, view, code] of denied) {
+    const res = await sso(session, "cliente-2", STATE, view);
+    assert.equal(res.location.searchParams.get("holistic_error"), code);
+    assert.equal(res.location.searchParams.get("t"), null);
+  }
+});
+
+const apiRequest = (body: unknown, c = "cliente-1", p = "rp-api", extra: Record<string, unknown> = {}) => new Request("https://www.adsholistic.com/api", {
   method: "POST", body: JSON.stringify(body),
-  headers: { authorization: bearer({ c, p, exp: Math.floor(Date.now() / 1000) + 100 }) },
+  headers: { authorization: bearer({ c, p, exp: Math.floor(Date.now() / 1000) + 100, ...extra }) },
 });
 
 test("píxeles: solo los del cliente del token y sin cortar uno en uso", async () => {
@@ -220,6 +251,14 @@ test("píxeles: solo los del cliente del token y sin cortar uno en uso", async (
   assert.deepEqual(await (await POST(apiRequest({ action: "connect", pixelRowId: "a" }))).json(), { pixelCode: "CODE_A", token: "tok" });
   assert.equal((await POST(apiRequest({ action: "connect", pixelRowId: "b", replace: true }))).status, 200);
   assert.equal((await POST(apiRequest({ action: "list" }, "cliente-2"))).status, 403);
+  // Vista del equipo: lee aunque no esté activado, no importa nada y no puede conectar.
+  asked.length = 0;
+  const before = created.length;
+  assert.equal((await POST(apiRequest({ action: "list" }, "cliente-2", "rp-api", { v: 1 }))).status, 200);
+  assert.equal((await POST(apiRequest({ action: "connect", pixelRowId: "a", replace: true }, "cliente-2", "rp-api", { v: 1 }))).status, 403);
+  assert.deepEqual([created.length, imported.length, [...new Set(asked)].join()], [before, 1, "cliente-2"]);
+  asked.length = 0;
+  assert.equal((await POST(apiRequest({ action: "connect", pixelRowId: "ajeno" }))).status, 404);
   assert.equal((await POST(apiRequest({ action: "list" }, "cliente-1", "api"))).status, 401);
   assert.equal((await POST(apiRequest({ action: "borrar" }))).status, 400);
   assert.deepEqual([...new Set(asked)], ["cliente-1"]);

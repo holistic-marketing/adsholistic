@@ -8,6 +8,7 @@ import {
 import { getHecomSupabaseConfig } from "@/lib/hecom/supabase.server";
 import {
   listHecomClientes,
+  listHecomClientesBrief,
   resolveHecomBillingModality,
 } from "@/lib/hecom/clientes.server";
 
@@ -44,7 +45,7 @@ function listStaffClientes() {
  * Lista los clientes del CRM Hecom Club (todos, para gerencia).
  * Con OTP activo: usuario no-admin solo ve clientes de SU email.
  */
-export async function GET() {
+export async function GET(request: Request) {
   const steps: Array<{ step: string; ok: boolean; detail?: string }> = [];
 
   try {
@@ -74,6 +75,19 @@ export async function GET() {
       email: session.email,
     });
     const isStaff = await sessionIsGerente(session.email);
+
+    // «Elige un cliente» del equipo: respuesta corta para que abra al instante.
+    if ((isAdmin || isStaff) && new URL(request.url).searchParams.get("brief") === "1") {
+      const clients = (await listHecomClientesBrief()).map((c) => ({
+        id: c.id,
+        name: c.name,
+        slug: c.dni || c.id.slice(0, 8),
+        contactEmail: c.emails[0] ?? null,
+        biz: c.biz,
+        tiktokAdvertiserId: c.tiktokAdvertiserId,
+      }));
+      return NextResponse.json({ ok: true, clients });
+    }
 
     let clientes;
     let source: string;

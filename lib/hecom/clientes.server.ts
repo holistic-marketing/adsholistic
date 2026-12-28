@@ -213,6 +213,20 @@ export async function listHecomClientes(options?: { onlyIds?: Promise<Set<string
   };
 }
 
+export type HecomClienteBrief = Pick<HecomCliente, "id" | "name" | "dni" | "emails" | "biz" | "tiktokAdvertiserId">;
+
+/** Solo lo que muestra el buscador «Elige un cliente»: una consulta, sin cuentas TikTok. */
+export async function listHecomClientesBrief(): Promise<HecomClienteBrief[]> {
+  if (!getHecomSupabaseConfig().configured) return (await listHecomClientes()).clientes;
+  const { data, error } = await createHecomAdminClient()
+    .from("clientes")
+    .select("id,name,dni,emails,biz,tiktok_advertiser_id")
+    .order("name", { ascending: true })
+    .limit(1000);
+  if (error) throw new Error(`Hecom clientes: ${error.message}`);
+  return ((data ?? []) as Record<string, unknown>[]).map((row) => mapClienteRow(row));
+}
+
 async function loadTiktokAccountsByClient(
   clientIds: string[],
 ): Promise<Map<string, HecomTiktokAccount[]>> {

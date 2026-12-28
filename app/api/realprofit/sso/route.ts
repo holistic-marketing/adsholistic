@@ -4,7 +4,7 @@ import { getSession } from "@/lib/auth/session.server";
 import { userIsAllowedAdmin } from "@/lib/admin/allowlist";
 import { routes } from "@/config/routes";
 import { serverEnv } from "@/lib/env/env.server";
-import { getSelectedHecomCliente } from "@/lib/hecom/selected-cliente.server";
+import { getActingAsCliente, getSelectedHecomCliente } from "@/lib/hecom/selected-cliente.server";
 import {
   realProfitEnabledFor,
   realProfitLoginErrorUrl,
@@ -16,6 +16,8 @@ import {
   RP_SSO_COOKIE_MAX_AGE,
   type RpSsoErrorCode,
 } from "@/lib/realprofit/sso-contract";
+import { isPaymentsSuperAdminEmail } from "@/lib/payments/funding-roles.server";
+import { recordRealProfitView } from "@/lib/realprofit/view-audit.server";
 import { securityIdentity, securityOutcome, withSecurityAudit } from "@/lib/security/audit.server";
 
 export const runtime = "nodejs";
@@ -61,6 +63,25 @@ async function handleGET(request: NextRequest) {
 
   securityIdentity(session.email, session.id);
   if (session.profileStatus !== "active") return fail("account");
+
+  // «Ver en Real Profit»: un super admin que está viendo el panel como cliente. Token aparte (p:"view"),
+  // de solo lectura y a su propio nombre. Un cliente que ponga view=1 sigue su camino normal.
+  if (request.nextUrl.searchParams.get("view") === "1" && isPaymentsSuperAdminEmail(session.email)) {
+    const viewed = (await getActingAsCliente(session.id)) ? await getSelectedHecomCliente(session.id) : null;
+    if (!viewed || viewed.id.startsWith("otp-test:")) return fail("no_cliente");
+    const view = realProfitSsoCallbackUrl({
+      clienteId: viewed.id,
+      email: session.email,
+      name: viewed.name,
+      state,
+      purpose: "view",
+    });
+    // Sin registro de quién miró a quién no se entrega el acceso.
+    if (!view || !(await recordRealProfitView(session.id, viewed))) return fail("unavailable");
+    securityOutcome("success");
+    return finish(go(view));
+  }
+
   // Un gerente puede ver cualquier ficha: su correo no debe quedar como usuario del cliente.
   if (session.isStaff || userIsAllowedAdmin({ id: session.id, email: session.email })) return fail("staff");
 

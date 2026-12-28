@@ -184,6 +184,7 @@
       "pickClientAria": "All clients. Pick one",
       "leaveClient": "Remove the client and see everyone",
       "clientViewBadge": "Client view",
+      "viewInRealProfit": "View in Real Profit",
       "quickCreate": "Quick create",
       "quickCreateHint": "Choose what you want to create or do.",
       "quickSearch": "Search actions…",
