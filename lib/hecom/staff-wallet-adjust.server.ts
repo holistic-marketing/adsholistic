@@ -75,7 +75,10 @@ async function audit(actor: Actor, action: string, entityId: string, metadata: R
 }
 
 /** Cartera USD del cliente + saldo en vivo del libro contable. */
-export async function getClienteWalletState(clienteIdRaw: string): Promise<ClienteWalletState> {
+export async function getClienteWalletState(
+  clienteIdRaw: string,
+  organizationIdOverride?: string,
+): Promise<ClienteWalletState> {
   const clienteId = cleanId(clienteIdRaw, "Cliente");
 
   const cliente = await createHecomAdminClient()
@@ -97,8 +100,15 @@ export async function getClienteWalletState(clienteIdRaw: string): Promise<Clien
   if (orgIds.length === 0) {
     throw new Error("Este cliente aún no tiene cartera en la plataforma (nunca ha entrado ni tiene cuentas).");
   }
-  if (orgIds.length > 1) throw new Error("Este cliente tiene más de una organización. Ajusta a mano con soporte.");
-  const organizationId = orgIds[0];
+  let organizationId = orgIds[0];
+  if (orgIds.length > 1) {
+    // Varias organizaciones: solo se sigue si quien llama indica una de ellas (nunca se adivina).
+    const wanted = organizationIdOverride?.trim();
+    if (!wanted || !orgIds.includes(wanted)) {
+      throw new Error("Este cliente tiene más de una organización. Ajusta a mano con soporte.");
+    }
+    organizationId = wanted;
+  }
 
   const wallets = await platform
     .from("wallets")
@@ -129,8 +139,9 @@ export async function previewWalletAdjust(input: {
   clienteId: string;
   direction: WalletAdjustDirection;
   amountCents: number;
+  organizationId?: string;
 }): Promise<WalletAdjustPreview> {
-  const state = await getClienteWalletState(input.clienteId);
+  const state = await getClienteWalletState(input.clienteId, input.organizationId);
   if (input.direction === "take" && input.amountCents > state.availableCents) {
     throw new Error(
       `Solo tiene US$${(state.availableCents / 100).toFixed(2)} disponible en la cartera: no se le puede quitar más que eso.`,
@@ -147,6 +158,7 @@ export async function applyWalletAdjust(input: {
   reason: string;
   requestId: string;
   actor: Actor;
+  organizationId?: string;
 }): Promise<{ journalId: string; beforeCents: number; afterCents: number }> {
   const requestId = String(input.requestId ?? "").trim();
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(requestId)) throw new Error("Falta el identificador del ajuste. Recarga la página.");
