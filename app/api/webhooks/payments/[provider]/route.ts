@@ -7,6 +7,7 @@ import {
   recordAutochargeSuccess,
   saveWhopCardFromSetup,
 } from "@/lib/payments/credit-card/credit-card.server";
+import { getCobranaSignatureHeader } from "@/lib/payments/cobrana/client.server";
 import { getPaymentProvider } from "@/lib/payments/providers";
 import { loadNowPaymentsReconciliation } from "@/lib/payments/providers/nowpayments-reconciliation.server";
 import {
@@ -32,7 +33,7 @@ function getWebhookSignature(request: Request, provider: PaymentGatewayId): stri
     return request.headers.get("stripe-signature");
   }
   if (provider === "cobrana") {
-    return request.headers.get("x-cobrana-signature");
+    return getCobranaSignatureHeader(request.headers);
   }
   if (provider === "crypto") {
     return (

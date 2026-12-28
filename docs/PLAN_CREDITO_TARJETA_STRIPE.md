@@ -135,8 +135,8 @@ API para **crear y consultar órdenes de pago (charges)**.
 ### Entornos
 | | Base URL | Key |
 |---|---|---|
-| Cert | `https://api.cert.cobrana.pe/v1` | `sk_test_…` |
-| Prod | `https://api.cobrana.pe/v1` | `sk_live_…` |
+| Cert | `https://api.cert.nagipayments.com/v1` | `sk_test_…` |
+| Prod | `https://api.nagipayments.com/v1` | `sk_live_…` |
 
 Auth: `Authorization: Bearer sk_…` · permisos `charges:read` / `charges:write`.
 

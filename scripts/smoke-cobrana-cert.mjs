@@ -1,6 +1,6 @@
 /**
  * Smoke Cobrana cert:
- * 1) Verifica HMAC X-Cobrana-Signature localmente
+ * 1) Verifica HMAC X-Nagi-Signature localmente
  * 2) Si hay COBRANA_SECRET_KEY, crea un charge services de prueba
  * 3) Si hay DATABASE_URL, asegura enum payment_provider incluye cobrana
  *
@@ -83,7 +83,7 @@ async function ensureEnum() {
 
 async function createTestCharge() {
   const secretKey = env("COBRANA_SECRET_KEY");
-  const base = env("COBRANA_API_BASE_URL", "https://api.cert.cobrana.pe/v1").replace(/\/$/, "");
+  const base = env("COBRANA_API_BASE_URL", "https://api.cert.nagipayments.com/v1").replace(/\/$/, "");
   const option = env("COBRANA_SERVICES_OPTION", "360pay");
   const feeMode = env("COBRANA_FEE_MODE", "merchant");
   const dni = env("COBRANA_SMOKE_DNI");
@@ -140,7 +140,7 @@ async function createTestCharge() {
     deeplinks: (json.deeplinks || []).map((d) => d.key),
   });
   console.log(
-    "NEXT: en panel Cobrana → Marcar como pagado → webhook https://www.adsholistic.com/api/webhooks/payments/cobrana",
+    "NEXT: en panel Nagi (antes Cobrana) → Marcar como pagado → webhook https://www.adsholistic.com/api/webhooks/payments/cobrana",
   );
   return json;
 }
@@ -157,7 +157,7 @@ async function main() {
   const header = sign(raw, webhookSecret);
   const ok = verifySignature(raw, header, webhookSecret);
   if (!ok) throw new Error("SIG_FAIL verify local HMAC");
-  console.log("SIG_OK X-Cobrana-Signature");
+  console.log("SIG_OK X-Nagi-Signature");
 
   await ensureEnum();
   await createTestCharge();

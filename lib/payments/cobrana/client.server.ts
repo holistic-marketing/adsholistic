@@ -151,7 +151,15 @@ export async function cancelCobranaCharge(
 }
 
 /**
- * Verifica `X-Cobrana-Signature: t=…,v1=…`
+ * Firma del webhook. Cobrana pasó a llamarse Nagi Payments y ahora firma en
+ * `X-Nagi-Signature`; la cabecera vieja se acepta mientras la sigan enviando.
+ */
+export function getCobranaSignatureHeader(headers: Headers): string | null {
+  return headers.get("x-nagi-signature") ?? headers.get("x-cobrana-signature");
+}
+
+/**
+ * Verifica `X-Nagi-Signature: t=…,v1=…` (mismo formato que la antigua de Cobrana).
  * HMAC_SHA256(secret, `${t}.${rawBody}`) comparado con v1 (timing-safe).
  */
 export function verifyCobranaWebhookSignature(

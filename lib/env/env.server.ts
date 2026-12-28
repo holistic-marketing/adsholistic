@@ -272,12 +272,12 @@ export const serverEnv = {
     300,
   ),
 
-  /** Cobrana (Yape / servicios PEN). Cert: api.cert.cobrana.pe */
+  /** Nagi Payments, antes Cobrana (Yape / servicios PEN). Prod: api.nagipayments.com · Cert: api.cert.nagipayments.com */
   cobranaSecretKey: process.env.COBRANA_SECRET_KEY ?? "",
   cobranaWebhookSecret: process.env.COBRANA_WEBHOOK_SECRET ?? "",
   cobranaApiBaseUrl:
     process.env.COBRANA_API_BASE_URL?.trim() ||
-    "https://api.cert.cobrana.pe/v1",
+    "https://api.cert.nagipayments.com/v1",
   cobranaServicesOption:
     process.env.COBRANA_SERVICES_OPTION?.trim().toLowerCase() || "360pay",
   cobranaFeeMode:

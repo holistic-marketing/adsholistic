@@ -1,6 +1,7 @@
 import { serverEnv } from "@/lib/env/env.server";
 import {
   createCobranaCharge,
+  getCobranaSignatureHeader,
   isCobranaConfigured,
   verifyCobranaWebhookSignature,
   type CobranaCharge,
@@ -139,7 +140,7 @@ export class CobranaPaymentProvider implements PaymentProviderAdapter {
     input: VerifyWebhookInput,
   ): Promise<VerifiedWebhookEvent | null> {
     const signature =
-      input.headers.get("x-cobrana-signature") ?? input.signature;
+      getCobranaSignatureHeader(input.headers) ?? input.signature;
 
     if (serverEnv.isProduction || serverEnv.cobranaWebhookSecret) {
       if (
