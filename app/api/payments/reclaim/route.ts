@@ -9,6 +9,7 @@ import {
 import { getActingAsCliente } from "@/lib/hecom/selected-cliente.server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sessionMayOperateOnOrganization } from "@/lib/payments/operable-organization.server";
+import { reclaimSuspendedOnRequest } from "@/lib/payments/auto-reclaim-banned.server";
 import { reclaimFromAdAccountWithTikTok } from "@/lib/payments/reclaim-with-tiktok.server";
 
 export async function POST(request: Request) {
@@ -129,6 +130,16 @@ export async function POST(request: Request) {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "No se pudo recuperar el saldo.";
+    // Cuenta suspendida: TikTok no suelta el saldo; se adelanta desde la BM, con topes.
+    const advanced = await reclaimSuspendedOnRequest({
+      adAccountId: body.adAccountId,
+      amountCents,
+      requestedBy: session.id,
+      error: message,
+    });
+    if (advanced) {
+      return NextResponse.json({ ok: true, ...advanced, path: "bm_advance", amountUsd: advanced.amountCents / 100 });
+    }
     const lower = message.toLowerCase();
     const status =
       lower.includes("no tiene saldo") ||
