@@ -1,3 +1,5 @@
+import { TIKTOK_MIN_TOPUP_CENTS } from "@/lib/payments/tiktok-min-topup";
+
 /**
  * Reglas del bot de soporte. Sin acceso a datos: se prueba solo y lo comparten
  * servidor y pantalla. La lista es cerrada: lo que no está aquí, no se hace.
@@ -39,6 +41,17 @@ export const BOT_ACTIONS: Record<BotKind, { title: string; hint: string }> = {
 
 /** Tope por operación sin aprobación. */
 export const BOT_MAX_CENTS = 500_00;
+/** Mínimo para cargar una cuenta: solo en los BM que mueven efectivo; 10 y 30 no tienen. */
+export function minTopUpCents(bmBucket: string | null): number {
+  return bmBucket === "10" || bmBucket === "30" ? 0 : TIKTOK_MIN_TOPUP_CENTS;
+}
+
+/** Aviso si ese monto no puede entrar a la cuenta; nulo si puede. */
+export function belowTikTokMinimum(amountCents: number, bmBucket: string | null): string | null {
+  if (amountCents >= minTopUpCents(bmBucket)) return null;
+  return `TikTok no acepta cargar menos de USD ${TIKTOK_MIN_TOPUP_CENTS / 100} en esa cuenta y serían USD ${(amountCents / 100).toFixed(2)}. Sube el monto o déjalo en la cartera.`;
+}
+
 /** Techo absoluto: por encima es casi seguro un error de tecleo. */
 export const BOT_ABSOLUTE_MAX_CENTS = 20_000_00;
 
@@ -267,7 +280,7 @@ export function draftFromKeywords(message: string): BotDraft | null {
     [/\b(vincul|enlaz)/, "vincular"],
     [/\b(renombr|cambi\w* (el |de )?nombre|nombre nuevo)/, "renombrar"],
     [/\b(otro cliente|otra persona|quit\w* .*(saldo|usd|dolares).* (y )?(asign|da|pas))/, "entre_clientes"],
-    [/\b(recuper|devolv\w* .*(cartera|tarjeta)|banead)/, "recuperar"],
+    [/\b(recuper|(devolv|devuelv)\w* .*(cartera|tarjeta)|banea)/, "recuperar"],
     [/\b(transfi?er|pasa\w* .*cuenta)/, "transferir"],
     [/\b(recarg|comprobante|voucher|yape|pago por chat)/, "recargar"],
     [/\b(asign)/, "asignar"],
