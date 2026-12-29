@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session.server";
 import { hasPermission } from "@/lib/auth/permissions";
+import { TikTokMinTopUpError } from "@/lib/payments/tiktok-min-topup";
 import { allocateWithOptionalTikTokFunding } from "@/lib/payments/allocate-with-tiktok.server";
 import {
   resolvePaymentsFundingCapabilities,
@@ -157,6 +158,7 @@ export async function POST(request: Request) {
     const message = error instanceof Error ? error.message : "No se pudo asignar saldo.";
     const lower = message.toLowerCase();
     const status =
+      error instanceof TikTokMinTopUpError ||
       lower.includes("insufficient") || lower.includes("falta")
         ? 409
         : lower.includes("tiktok bc transfer")

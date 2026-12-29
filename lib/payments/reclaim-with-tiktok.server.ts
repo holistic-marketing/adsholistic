@@ -30,6 +30,7 @@ import {
   spendableUsdFromFinanceSnapshot,
   usdToCents,
 } from "@/lib/integrations/tiktok/spendable-budget.shared";
+import { TikTokMinTopUpError } from "@/lib/payments/tiktok-min-topup";
 import { isRecord } from "@/lib/records";
 
 export interface ReclaimFromAdAccountInput {
@@ -54,6 +55,11 @@ export interface ReclaimFromAdAccountInput {
    * cualquier staff. No usar en “Recuperar a cartera”: eso sí exige ledger.
    */
   allowTikTokOverLedger?: boolean;
+  /**
+   * Transferencia entre cuentas: si TikTok solo deja sacar menos que esto, no
+   * se saca nada (el destino lo rechazaría y quedaría varado en la cartera).
+   */
+  minAmountCents?: number;
 }
 
 export interface ReclaimFromAdAccountResult {
@@ -170,6 +176,7 @@ export async function reclaimFromAdAccountWithTikTok(
   const ledger = await getAdAccountLedgerBalance(account.id);
   const holisticAvailable = ledger?.availableBalanceCents ?? 0;
   const allowTikTokOverLedger = Boolean(input.allowTikTokOverLedger);
+  const minAmountCents = input.minAmountCents ?? 0;
 
   if (holisticAvailable <= 0 && !allowTikTokOverLedger) {
     throw new Error(
@@ -311,6 +318,10 @@ export async function reclaimFromAdAccountWithTikTok(
         throw new Error("No quedó monto recuperable después de consultar TikTok.");
       }
 
+      if (reclaimCents < minAmountCents) {
+        throw new TikTokMinTopUpError(reclaimCents);
+      }
+
       const cashAmount = usdCentsToTikTokCashAmount(reclaimCents);
       assertTikTokCashMatchesCents(cashAmount, reclaimCents);
 
@@ -344,6 +355,7 @@ export async function reclaimFromAdAccountWithTikTok(
               ? refundErr.maxTransferableCents
               : 0;
           if (capCents <= 0 || capCents >= reclaimCents) throw refundErr;
+          if (capCents < minAmountCents) throw new TikTokMinTopUpError(capCents);
           console.warn("[payments/reclaim] tiktok_capped_retry", {
             adAccountId: account.id,
             requestedCents: reclaimCents,
@@ -361,6 +373,7 @@ export async function reclaimFromAdAccountWithTikTok(
         adAccountId: account.id,
         message,
       });
+      if (err instanceof TikTokMinTopUpError) throw err;
       if (!input.forceLedgerOnly) {
         throw new Error(
           `${message} Tu saldo Holistic no fue modificado. Si el saldo de TikTok está retenido, solicita a soporte una recuperación manual o force ledger (staff).`,

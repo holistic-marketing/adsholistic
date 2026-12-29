@@ -594,6 +594,7 @@
       "step3Body": "El saldo queda disponible dentro de TikTok."
     },
     "allocateModal": {
+      "walletBelowMin": "TikTok pide mínimo {min} por asignación y tienes {available} en tu cartera. Recarga {missing} más y asígnalo todo junto. Tu saldo está seguro.",
       "title": "Asignar saldo",
       "titleBm": "Recargar desde BM",
       "body": "Pasa saldo de tu cartera Holistic a esta cuenta de TikTok.",
@@ -631,6 +632,7 @@
       "maxNow": "Máximo ahora: {amount} (cartera)."
     },
     "transferModal": {
+      "belowMin": "TikTok pide mínimo {amount} para pasar saldo a esta cuenta.",
       "title": "Transferir a otra cuenta",
       "titleLong": "Transfiere saldo a otra cuenta",
       "from": "Desde (origen)",

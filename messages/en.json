@@ -594,6 +594,7 @@
       "step3Body": "The balance is available inside TikTok."
     },
     "allocateModal": {
+      "walletBelowMin": "TikTok requires at least {min} per assignment and you have {available} in your wallet. Add {missing} more and assign it all together. Your balance is safe.",
       "title": "Assign balance",
       "titleBm": "Top up from BM",
       "body": "Move balance from your Holistic wallet to this TikTok account.",
@@ -631,6 +632,7 @@
       "maxNow": "Max now: {amount} (wallet)."
     },
     "transferModal": {
+      "belowMin": "TikTok requires at least {amount} to move balance to this account.",
       "title": "Transfer to another account",
       "titleLong": "Transfer balance to another account",
       "from": "From (source)",

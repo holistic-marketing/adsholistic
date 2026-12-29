@@ -9,6 +9,7 @@ import {
 import { getActingAsCliente } from "@/lib/hecom/selected-cliente.server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sessionMayOperateOnOrganization } from "@/lib/payments/operable-organization.server";
+import { TikTokMinTopUpError } from "@/lib/payments/tiktok-min-topup";
 import { transferBetweenAdAccountsWithTikTok } from "@/lib/payments/transfer-between-ad-accounts.server";
 
 export async function POST(request: Request) {
@@ -153,6 +154,7 @@ export async function POST(request: Request) {
       error instanceof Error ? error.message : "No se pudo transferir el saldo.";
     const lower = message.toLowerCase();
     const status =
+      error instanceof TikTokMinTopUpError ||
       lower.includes("no tiene saldo") ||
       lower.includes("solo hay") ||
       lower.includes("elige") ||

@@ -31,6 +31,7 @@ import {
   assertTikTokCashMatchesCents,
   usdCentsToTikTokCashAmount,
 } from "@/lib/payments/tiktok-transfer-amount";
+import { assertTikTokMinTopUp } from "@/lib/payments/tiktok-min-topup";
 import {
   createPaymentIntentRecord,
   updatePaymentIntentRecord,
@@ -334,6 +335,11 @@ export async function allocateWithOptionalTikTokFunding(
       bcId,
       advertiserId,
     });
+  }
+
+  // TikTok rechaza recargas de cash bajo el mínimo: avisar antes de debitar.
+  if (canFund && !useSharedBudgetPath) {
+    assertTikTokMinTopUp(input.amountCents);
   }
 
   // Cliente: aviso temprano con mensaje claro. NO es la garantía: dos
