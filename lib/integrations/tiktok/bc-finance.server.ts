@@ -467,7 +467,9 @@ export async function transferBcFundsToAdvertiser(
           balanceDetail,
           cashAmount,
           transferType === "RECHARGE" &&
-            process.env.TIKTOK_BC_PREFER_GRANT !== "0",
+            // Apagado por defecto: verificado (2026-12-29) que credit_amount
+            // entrega CASH a la cuenta y no consume los créditos gratis de la BM.
+            process.env.TIKTOK_BC_PREFER_GRANT === "1",
         )
       : { source: "cash" as const, available: Infinity };
 
