@@ -31,6 +31,13 @@ export function isPaymentsSuperAdminEmail(emailRaw: string): boolean {
   return DEFAULT_PAYMENTS_SUPER_ADMIN_EMAILS.includes(email);
 }
 
+/** A quién avisar cuando algo necesita aprobación: los mismos que pueden aprobar. */
+export function listPaymentsSuperAdminEmails(): string[] {
+  return [...new Set([...serverEnv.paymentsSuperAdminEmails, ...DEFAULT_PAYMENTS_SUPER_ADMIN_EMAILS])].filter(
+    isPaymentsSuperAdminEmail,
+  );
+}
+
 export type PaymentsFundingCapabilities = {
   /** Gerente Holistic (email en AUTH_HECOM_OTP_STAFF_EMAILS). */
   isStaff: boolean;
