@@ -6,6 +6,7 @@ import {
   TikTokTransferOutCappedError,
 } from "@/lib/integrations/tiktok/transfer-out-cap";
 import { SUSPENDED_REFUND_MESSAGE } from "@/lib/integrations/tiktok/suspended-refund";
+import { isTikTokBelowMinTransferMessage } from "@/lib/payments/tiktok-min-topup";
 
 interface TikTokApiResponse<T> {
   code?: number;
@@ -103,11 +104,7 @@ function formatTransferError(input: {
     tiktokRequestId: input.tiktokRequestId,
   });
 
-  if (
-    /amountToTransfer is less than transferableAmount|min_transferable|minimum.*transfer/i.test(
-      input.message,
-    )
-  ) {
+  if (isTikTokBelowMinTransferMessage(input.message)) {
     return "Ese monto es menor al mínimo que TikTok permite en esta cuenta. Prueba con $10 o más.";
   }
 

@@ -3,6 +3,28 @@ import { randomUUID } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allocateWithOptionalTikTokFunding } from "@/lib/payments/allocate-with-tiktok.server";
 import { reclaimFromAdAccountWithTikTok } from "@/lib/payments/reclaim-with-tiktok.server";
+import { resolveFundingBcForAdvertiser } from "@/lib/payments/resolve-funding-bc.server";
+import {
+  assertTikTokMinTopUp,
+  TIKTOK_MIN_TOPUP_CENTS,
+  TikTokMinTopUpError,
+} from "@/lib/payments/tiktok-min-topup";
+import { isSharedCreditBmBucket } from "@/lib/hecom/bm-bucket.shared";
+import { isRecord } from "@/lib/records";
+
+const TRANSFER_ACCOUNT_COLUMNS =
+  "id, organization_id, name, status, platform, external_account_id, external_business_id, metadata";
+
+interface TransferAccountRow {
+  id: string;
+  organization_id: string;
+  name: string;
+  status: string;
+  platform: string | null;
+  external_account_id: string | null;
+  external_business_id: string | null;
+  metadata: unknown;
+}
 
 export interface TransferBetweenAdAccountsInput {
   organizationId: string;
@@ -55,28 +77,16 @@ export async function transferBetweenAdAccountsWithTikTok(
   const admin = createAdminClient();
   const { data: rows, error } = await admin
     .from("ad_accounts")
-    .select("id, organization_id, name, status, external_account_id")
+    .select(TRANSFER_ACCOUNT_COLUMNS)
     .in("id", [input.fromAdAccountId, input.toAdAccountId]);
 
   if (error) throw new Error(error.message);
 
   const fromAccount = rows?.find((r) => r.id === input.fromAdAccountId) as
-    | {
-        id: string;
-        organization_id: string;
-        name: string;
-        status: string;
-        external_account_id: string | null;
-      }
+    | TransferAccountRow
     | undefined;
   let toAccount = rows?.find((r) => r.id === input.toAdAccountId) as
-    | {
-        id: string;
-        organization_id: string;
-        name: string;
-        status: string;
-        external_account_id: string | null;
-      }
+    | TransferAccountRow
     | undefined;
 
   if (!fromAccount) {
@@ -108,16 +118,10 @@ export async function transferBetweenAdAccountsWithTikTok(
     }
     const { data: sibling } = await admin
       .from("ad_accounts")
-      .select("id, organization_id, name, status, external_account_id")
+      .select(TRANSFER_ACCOUNT_COLUMNS)
       .eq("organization_id", organizationId)
       .eq("external_account_id", advertiserId)
-      .maybeSingle<{
-        id: string;
-        organization_id: string;
-        name: string;
-        status: string;
-        external_account_id: string | null;
-      }>();
+      .maybeSingle<TransferAccountRow>();
     if (!sibling) {
       throw new Error("Cuenta destino no encontrada en la organización.");
     }
@@ -149,6 +153,24 @@ export async function transferBetweenAdAccountsWithTikTok(
     );
   }
 
+  // El mínimo de TikTok se revisa ANTES de sacar del origen: si el destino lo
+  // rechaza después, el saldo queda varado en la cartera.
+  let minAmountCents = 0;
+  if ((toAccount.platform ?? "tiktok").toLowerCase() === "tiktok") {
+    const destinationBc = await resolveFundingBcForAdvertiser({
+      rawBusinessId: toAccount.external_business_id,
+      advertiserId: toAccount.external_account_id,
+      hecomClienteId: isRecord(toAccount.metadata)
+        ? String(toAccount.metadata.hecom_cliente_id ?? "").trim() || null
+        : null,
+      organizationId,
+    });
+    if (!isSharedCreditBmBucket(destinationBc.bmBucket)) {
+      minAmountCents = TIKTOK_MIN_TOPUP_CENTS;
+      assertTikTokMinTopUp(requested);
+    }
+  }
+
   const transferId =
     input.idempotencyKey ??
     `transfer:${input.organizationId}:${input.fromAdAccountId}:${input.toAdAccountId}:${requested}:${randomUUID()}`;
@@ -174,9 +196,11 @@ export async function transferBetweenAdAccountsWithTikTok(
       // fondear el destino.
       forceLedgerOnly: false,
       allowTikTokOverLedger: input.allowTikTokOverLedger === true,
+      minAmountCents,
       idempotencyKey: `transfer-reclaim:${transferId}`,
     });
   } catch (err) {
+    if (err instanceof TikTokMinTopUpError) throw err;
     const message =
       err instanceof Error ? err.message : "No se pudo sacar saldo de la cuenta origen.";
     throw new Error(message);

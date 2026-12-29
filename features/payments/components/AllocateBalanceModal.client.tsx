@@ -9,6 +9,11 @@ import { Button } from "@/components/ui/Button";
 import { Note, PropList, ToneBadge } from "@/components/ui/PanelKit";
 import { apiClient, ApiClientError } from "@/lib/api/api-client.client";
 import { useAppFormatter } from "@/lib/i18n/use-app-formatter";
+import {
+  isCashTransferBmBucket,
+  parseBmBucketFromLabel,
+} from "@/lib/hecom/bm-bucket.shared";
+import { TIKTOK_MIN_TOPUP_CENTS } from "@/lib/payments/tiktok-min-topup";
 import type { PaymentAccountAllocation } from "@/types/payment";
 import {
   PaymentAmountInput,
@@ -144,7 +149,15 @@ function AllocateBalanceModalBody({
   const isValidAmount = Number.isFinite(parsedAmount) && parsedAmount > 0;
   const walletAvailable = Math.max(0, Number(walletBalance) || 0);
   const alreadyOnAccount = Math.max(0, Number(targetAccount.balance) || 0);
-  const tiktokMinLabel = formatMoney(10);
+  const tiktokMinUsd = TIKTOK_MIN_TOPUP_CENTS / 100;
+  const tiktokMinLabel = formatMoney(tiktokMinUsd);
+  // BM 200/300 (cash): TikTok rechaza menos del mínimo. BM 10/30 no lo tiene.
+  const hasTikTokMin =
+    !agencyBmFunding &&
+    isCashTransferBmBucket(parseBmBucketFromLabel(targetAccount.bmLabel));
+  const walletBelowMin = hasTikTokMin && walletAvailable < tiktokMinUsd;
+  const amountBelowMin =
+    hasTikTokMin && isValidAmount && parsedAmount < tiktokMinUsd;
   const oneToOneExample = formatMoney(100);
 
   function resetAndClose() {
@@ -161,6 +174,11 @@ function AllocateBalanceModalBody({
     }
 
     if (agencyBmFunding && parsedAmount < 10) {
+      setError(t("allocateModal.errMin10", { amount: tiktokMinLabel }));
+      return;
+    }
+
+    if (amountBelowMin) {
       setError(t("allocateModal.errMin10", { amount: tiktokMinLabel }));
       return;
     }
@@ -292,7 +310,7 @@ function AllocateBalanceModalBody({
             id="allocation-amount"
             type="number"
             suffix="USD"
-            min={agencyBmFunding ? 10 : 0.01}
+            min={agencyBmFunding || hasTikTokMin ? tiktokMinUsd : 0.01}
             step="0.01"
             max={!agencyBmFunding ? walletAvailable || undefined : undefined}
             placeholder={agencyBmFunding ? "10.00" : "100.00"}
@@ -307,6 +325,9 @@ function AllocateBalanceModalBody({
               : t("allocateModal.maxNow", {
                   amount: formatMoney(walletAvailable),
                 })}
+            {hasTikTokMin
+              ? ` ${t("allocateModal.minHint", { amount: tiktokMinLabel })}`
+              : null}
           </PaymentFieldHint>
         </div>
 
@@ -333,6 +354,18 @@ function AllocateBalanceModalBody({
           <Note tone="info">{t("allocateModal.budgetHint")}</Note>
         ) : null}
 
+        {walletBelowMin ? (
+          <div role="status">
+            <Note tone="warn">
+              {t("allocateModal.walletBelowMin", {
+                min: tiktokMinLabel,
+                available: formatMoney(walletAvailable),
+                missing: formatMoney(tiktokMinUsd - walletAvailable),
+              })}
+            </Note>
+          </div>
+        ) : null}
+
         {error ? (
           <div role="alert">
             <Note tone="warn">{error}</Note>
@@ -344,7 +377,7 @@ function AllocateBalanceModalBody({
         <Button variant="outline" onClick={resetAndClose} disabled={loading}>
           {tCommon("close")}
         </Button>
-        <Button onClick={handleSubmit} disabled={loading || !isValidAmount}>
+        <Button onClick={handleSubmit} disabled={loading || !isValidAmount || walletBelowMin}>
           {loading
             ? agencyBmFunding
               ? t("allocateModal.funding")

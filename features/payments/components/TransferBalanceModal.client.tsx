@@ -11,6 +11,11 @@ import { Note, PropList, ToneBadge } from "@/components/ui/PanelKit";
 import { apiClient, ApiClientError } from "@/lib/api/api-client.client";
 import { useAppFormatter } from "@/lib/i18n/use-app-formatter";
 import type { AdAccountLiveMetricsClient } from "@/features/ad-accounts/hooks/useAdAccountLiveMetrics";
+import {
+  isCashTransferBmBucket,
+  parseBmBucketFromLabel,
+} from "@/lib/hecom/bm-bucket.shared";
+import { TIKTOK_MIN_TOPUP_CENTS } from "@/lib/payments/tiktok-min-topup";
 import type { PaymentAccountAllocation } from "@/types/payment";
 import {
   PaymentAmountInput,
@@ -129,13 +134,22 @@ function TransferBalanceModalBody({
   const [success, setSuccess] = useState<string | null>(null);
 
   const parsed = Number.parseFloat(amount);
+  const destAccount = destinationOptions.find((a) => a.id === toAccountId);
+  // Destino BM 200/300 (cash): TikTok rechaza menos del mínimo.
+  const tiktokMinUsd = TIKTOK_MIN_TOPUP_CENTS / 100;
+  const hasTikTokMin = isCashTransferBmBucket(
+    parseBmBucketFromLabel(destAccount?.bmLabel),
+  );
+  const belowMin =
+    hasTikTokMin &&
+    maxAmount > 0 &&
+    (maxAmount < tiktokMinUsd || (parsed > 0 && parsed < tiktokMinUsd));
   const isValid =
+    !belowMin &&
     Boolean(toAccountId) &&
     Number.isFinite(parsed) &&
     parsed > 0 &&
     parsed <= maxAmount + 1e-9;
-
-  const destAccount = destinationOptions.find((a) => a.id === toAccountId);
 
   function resetAndClose() {
     setAmount("");
@@ -323,7 +337,7 @@ function TransferBalanceModalBody({
             id="transfer-amount"
             type="number"
             suffix="USD"
-            min={0.01}
+            min={hasTikTokMin ? tiktokMinUsd : 0.01}
             max={maxAmount}
             step="0.01"
             value={amount}
@@ -359,6 +373,16 @@ function TransferBalanceModalBody({
               Holistic. Usar con cuidado.
             </span>
           </label>
+        ) : null}
+
+        {belowMin ? (
+          <div role="status">
+            <Note tone="warn">
+              {t("transferModal.belowMin", {
+                amount: formatMoney(tiktokMinUsd),
+              })}
+            </Note>
+          </div>
         ) : null}
 
         {error ? (
