@@ -1,700 +1,687 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import {
-  BOT_ACTIONS,
-  BOT_KINDS,
-  type BotActionView,
-  type BotDraft,
-  type BotKind,
-  type BotStatus,
-} from "@/lib/ops/support-bot/policy";
-import { callBot, type ClienteHit, type ClienteInfo } from "./ops-bot-api";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { BOT_ACTIONS, type BotActionView, type BotStatus } from "@/lib/ops/support-bot/policy";
+import { actionTitle, BotChatStore, type Attachment, type Chat, type Message, type Option } from "./bot-chat";
+import { fieldForRow, fieldOf, FLOWS, KIND_ORDER, usd } from "./bot-flow";
+import { callBot } from "./ops-bot-api";
 import styles from "./OpsBot.module.css";
 
-type Feed = { isSuperAdmin: boolean; pending: BotActionView[]; recent: BotActionView[] };
-type View =
-  | { name: "home" }
-  | { name: "form"; kind: BotKind; draft: BotDraft | null }
-  | { name: "action"; action: BotActionView };
+/** Clases del diseño → clases del módulo. */
+const cx = (...names: Array<string | false | null | undefined>) =>
+  names
+    .filter(Boolean)
+    .flatMap((n) => String(n).split(" "))
+    .map((n) => styles[n] ?? n)
+    .join(" ");
 
-const STATUS: Record<BotStatus, string> = {
-  prepared: "Por confirmar",
-  pending_approval: "Espera aprobación",
-  executing: "En curso",
-  succeeded: "Hecho",
-  partial: "Quedó a medias",
-  failed: "No se completó",
-  rejected: "Rechazado",
-  cancelled: "Cancelado",
+const ICON = {
+  bot: "M12 7V4M8 7h8a3.5 3.5 0 0 1 3.5 3.5v5A3.5 3.5 0 0 1 16 19H8a3.5 3.5 0 0 1-3.5-3.5v-5A3.5 3.5 0 0 1 8 7zM2 11.5v3M22 11.5v3M9.5 11.5v.5M14.5 11.5v.5M9.5 15.2c1.4 1 3.6 1 5 0",
+  menu: "M4 6h16M4 12h16M4 18h10",
+  back: "M15 5l-7 7 7 7",
+  plus: "M12 5v14M5 12h14",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+  close: "M5 5l14 14M19 5L5 19",
+  clip: "M20 11.5l-8.3 8.3a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7",
+  send: "M12 19V5M5.5 11.5L12 5l6.5 6.5",
+  next: "M9 5l7 7-7 7",
+  pencil: FLOWS.renombrar.icon,
+  trash: "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13",
+  ok: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.3l2.7 2.7L16 9.5",
+  error: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.3v.1",
+  aviso: "M12 4L2.8 20h18.4L12 4zM12 10v4.500M12 17.200v.1",
 };
 
-const usd = (cents: number) => `USD ${(cents / 100).toFixed(2)}`;
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : "Algo falló. Inténtalo de nuevo.");
+const STATUS: Record<BotStatus, [string, string]> = {
+  prepared: ["Por confirmar", ""],
+  pending_approval: ["Espera aprobación", "aviso"],
+  executing: ["En curso", ""],
+  succeeded: ["Hecho", "ok"],
+  partial: ["A medias", "aviso"],
+  failed: ["No se completó", "error"],
+  rejected: ["Rechazado", "error"],
+  cancelled: ["Cancelado", ""],
+};
 
-function BotFace() {
+const GROUPS = ["Saldo", "Cuentas ads"] as const;
+const narrow = () => window.matchMedia("(max-width: 520px)").matches;
+const waiting = (chat: Chat) => chat.flow?.step === "confirmar";
+
+function Icon({ d, size = 18, className }: { d: string; size?: number; className?: string }) {
   return (
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 6.5V4" />
-      <circle cx="12" cy="3" r="1" fill="currentColor" stroke="none" />
-      <rect x="4" y="6.5" width="16" height="12.5" rx="4" />
-      <path d="M2 11.5v3M22 11.5v3M9.5 15.5c1.5 1 3.5 1 5 0" />
-      <circle cx="9" cy="12" r="1.1" fill="currentColor" stroke="none" />
-      <circle cx="15" cy="12" r="1.1" fill="currentColor" stroke="none" />
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className={className}>
+      <path d={d} />
     </svg>
   );
 }
 
-export function OpsBot() {
-  const [open, setOpen] = useState(false);
-  const [feed, setFeed] = useState<Feed | null>(null);
-  const [feedError, setFeedError] = useState<string | null>(null);
-  const [view, setView] = useState<View>({ name: "home" });
-  const titleId = useId();
-  const panelRef = useRef<HTMLElement>(null);
-  const fabRef = useRef<HTMLButtonElement>(null);
+function browserStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
-  const refresh = useCallback(async () => {
-    try {
-      const next = await callBot<Feed>({ op: "list" });
-      setFeed(next);
-      setFeedError(null);
-    } catch (error) {
-      setFeedError(messageOf(error));
-    }
-  }, []);
+function dayGroup(at: number): string {
+  const start = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((start(Date.now()) - start(at)) / 86_400_000);
+  return days <= 0 ? "Hoy" : days === 1 ? "Ayer" : days < 7 ? "Esta semana" : "Antes";
+}
+
+function clock(at: number): string {
+  const date = new Date(at);
+  return ["Hoy", "Ayer"].includes(dayGroup(at))
+    ? date.toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit", hour12: false })
+    : date.toLocaleDateString("es-PE", { day: "2-digit", month: "2-digit" });
+}
+
+export function OpsBot() {
+  const [store] = useState(() => new BotChatStore(callBot, browserStorage()));
+  const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const [open, setOpen] = useState(false);
+  const [wide, setWide] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  const { chats, activeId, busy, feed } = state;
+  const chat = chats.find((c) => c.id === activeId)!;
+  const working = busy[chat.id] != null;
+  const field = store.currentField(chat);
+  const options = store.options(chat);
+  const unread = chats.filter((c) => !c.read).length + (feed?.isSuperAdmin ? feed.pending.length : 0);
+  const started = chat.messages.length > 0;
 
   useEffect(() => {
-    const first = window.setTimeout(() => void refresh(), 0);
+    const first = window.setTimeout(() => void store.refresh(), 0);
     const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") void store.refresh();
     }, 60_000);
     return () => {
       window.clearTimeout(first);
       window.clearInterval(id);
     };
-  }, [refresh]);
+  }, [store]);
 
-  const close = useCallback(() => {
-    setOpen(false);
-    fabRef.current?.focus();
+  // En pantalla angosta no hay lugar para la lista al lado.
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 940px)");
+    const shrink = () => query.matches && setWide(false);
+    query.addEventListener("change", shrink);
+    return () => query.removeEventListener("change", shrink);
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    panelRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, close]);
+  const toEnd = useCallback(() => {
+    const body = bodyRef.current;
+    if (body) body.scrollTop = started ? body.scrollHeight : 0;
+  }, [started]);
+  useLayoutEffect(toEnd, [toEnd, activeId, chat.messages.length, working, options.length, open]);
 
-  const pendingCount = feed?.isSuperAdmin ? feed.pending.length : 0;
-  const goHome = () => {
-    setView({ name: "home" });
-    void refresh();
-  };
+  const focusInput = useCallback(() => {
+    if (!narrow()) inputRef.current?.focus();
+  }, []);
+
+  function show(next: boolean) {
+    setOpen(next);
+    store.setVisible(next);
+    if (next) {
+      void store.refresh();
+      window.setTimeout(focusInput, 0);
+    } else {
+      window.setTimeout(() => openRef.current?.focus(), 0);
+    }
+  }
+
+  function choose(option: Option) {
+    void store.send(option);
+    focusInput();
+  }
+
+  function openChat(id: string) {
+    store.openChat(id);
+    if (!wide) setListOpen(false);
+    focusInput();
+  }
+
+  const hasFile = (event: React.DragEvent) => event.dataTransfer.types.includes("Files");
+  const total = chat.flow ? FLOWS[chat.flow.kind].fields.length + 1 : 0;
+  const done = chat.flow ? FLOWS[chat.flow.kind].fields.filter((f) => chat.flow!.values[f.key]).length : 0;
+  const subtitle = chat.flow
+    ? `Paso ${Math.min(done + 1, total)} de ${total} · ${field?.label ?? (chat.flow.step === "corregir" ? "Corregir" : "Confirmar")}`
+    : started
+      ? "Bot de soporte"
+      : "Solo saldo y cuentas ads";
+  const lastSummary = chat.messages.findLast((m) => m.type === "resumen")?.id;
 
   return (
     <>
       <button
-        ref={fabRef}
+        ref={openRef}
         type="button"
-        className={styles.fab}
+        className={cx("bot-abrir")}
         hidden={open}
-        onClick={() => {
-          setOpen(true);
-          void refresh();
-        }}
-        aria-label={pendingCount ? `Bot de soporte. ${pendingCount} por aprobar` : "Bot de soporte"}
+        onClick={() => show(true)}
+        aria-label={unread ? `Abrir bot de soporte. ${unread} por ver` : "Abrir bot de soporte"}
       >
-        <BotFace />
-        {pendingCount ? <span className={styles.badge}>{pendingCount > 9 ? "9+" : pendingCount}</span> : null}
+        <Icon d={ICON.bot} size={26} />
+        {unread ? <span className={cx("bot-globo")}>{unread > 9 ? "9+" : unread}</span> : null}
       </button>
 
       {/* Se oculta sin desmontar: cerrar por error no pierde lo escrito. */}
-      <section ref={panelRef} className={styles.panel} hidden={!open} role="dialog" aria-labelledby={titleId} tabIndex={-1}>
-        <header className={styles.header}>
-          <span className={styles.mark}><BotFace /></span>
-          <div className={styles.heading}>
-            <h2 id={titleId}>Bot de soporte</h2>
-            <p>Solo saldo y cuentas ads</p>
+      <section
+        className={cx("bot", wide && "ampliado")}
+        aria-label="Bot de soporte"
+        hidden={!open}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          if (listOpen && !wide) setListOpen(false);
+          else show(false);
+        }}
+        onPaste={(event) => {
+          const file = event.clipboardData.files[0];
+          if (!file) return;
+          event.preventDefault();
+          void store.sendFile(file);
+        }}
+        onDragOver={(event) => {
+          if (!hasFile(event)) return;
+          event.preventDefault();
+          setDropping(store.acceptsFile(chat));
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+        }}
+        onDrop={(event) => {
+          if (!hasFile(event)) return;
+          event.preventDefault();
+          setDropping(false);
+          const file = event.dataTransfer.files[0];
+          if (file) void store.sendFile(file);
+        }}
+      >
+        {listOpen || wide ? (
+          <ChatList
+            chats={chats}
+            activeId={activeId}
+            busy={busy}
+            onHide={() => setListOpen(false)}
+            onNew={() => {
+              store.newChat();
+              if (!wide) setListOpen(false);
+              focusInput();
+            }}
+            onOpen={openChat}
+            onDelete={(id) => store.deleteChat(id)}
+          />
+        ) : null}
+        {listOpen && !wide ? <div className={cx("bot-velo")} onClick={() => setListOpen(false)} /> : null}
+
+        <div className={cx("bot-principal")} inert={listOpen && !wide}>
+          <header className={cx("bot-cabecera")}>
+            <button type="button" className={cx("bot-ico solo-compacto")} onClick={() => setListOpen(true)} aria-label="Ver tus chats">
+              <Icon d={ICON.menu} size={20} />
+            </button>
+            <span className={cx("bot-avatar")} aria-hidden="true"><Icon d={ICON.bot} size={20} /></span>
+            <div className={cx("bot-nombre")}>
+              <p className={cx("bot-corta")}>{started ? chat.title : "Bot de soporte"}</p>
+              <p className={cx("bot-corta")}>{subtitle}</p>
+            </div>
+            <button type="button" className={cx("bot-ico solo-compacto")} onClick={() => { store.newChat(); focusInput(); }} aria-label="Nuevo chat" title="Nuevo chat">
+              <Icon d={ICON.plus} size={20} />
+            </button>
+            <button type="button" className={cx("bot-ico bot-ampliar")} aria-pressed={wide} onClick={() => { setWide(!wide); setListOpen(false); }} aria-label={wide ? "Reducir" : "Ampliar"} title={wide ? "Reducir" : "Ampliar"}>
+              <Icon d={ICON.expand} />
+            </button>
+            <button type="button" className={cx("bot-ico")} onClick={() => show(false)} aria-label="Cerrar" title="Cerrar">
+              <Icon d={ICON.close} />
+            </button>
+          </header>
+          {chat.flow ? (
+            <div className={cx("bot-avance")} aria-hidden="true">
+              {Array.from({ length: total }, (_, i) => <i key={i} className={cx(i < done ? "hecho" : i === done && "ahora")} />)}
+            </div>
+          ) : null}
+
+          <div className={cx("bot-cuerpo")} ref={bodyRef}>
+            {started ? null : (
+              <Home
+                store={store}
+                chats={chats}
+                onPick={choose}
+                onOpenChat={openChat}
+              />
+            )}
+            <div className={cx("bot-mensajes")} role="log" aria-label="Conversación">
+              {chat.messages.map((message) => (
+                <Bubble
+                  key={message.id}
+                  message={message}
+                  attachment={store.attachments.get(message.id)}
+                  editable={message.id === lastSummary && waiting(chat) && !working}
+                  checked={Boolean(chat.flow?.checked)}
+                  voucherUrl={chat.reviewId ? feed?.pending.find((a) => a.id === chat.reviewId)?.voucherUrl : null}
+                  onEdit={(key, label) => choose({ label: `Cambiar ${label.toLowerCase()}`, order: `campo:${key}` })}
+                  onCheck={() => store.toggleCheck()}
+                  onLoad={toEnd}
+                />
+              ))}
+            </div>
+            {working ? (
+              <div className={cx("bot-escribe")} role="status" aria-label={busy[chat.id] || "El bot está escribiendo"}>
+                <span>{busy[chat.id]}</span><i /><i /><i />
+              </div>
+            ) : null}
+            <div className={cx("bot-opciones")}>
+              {options.map((option) => (
+                <button
+                  key={`${option.order ?? ""}${option.pick?.id ?? ""}${option.label}`}
+                  type="button"
+                  className={cx("bot-opcion", option.tone === "primary" && "principal", option.tone === "quiet" && "discreta")}
+                  disabled={option.order === "confirmar" && Boolean(chat.flow?.mustConfirm) && !chat.flow?.checked}
+                  onClick={() => choose(option)}
+                >
+                  {option.label}
+                  {option.detail ? <small>{option.detail}</small> : null}
+                </button>
+              ))}
+            </div>
           </div>
-          <button type="button" className={styles.close} onClick={close} aria-label="Cerrar">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-          </button>
-        </header>
-        <div className={styles.body}>
-          {view.name === "home" ? (
-            <Home
-              feed={feed}
-              feedError={feedError}
-              onPick={(kind, draft) => setView({ name: "form", kind, draft })}
-              onOpen={(action) => setView({ name: "action", action })}
-              onRetry={() => void refresh()}
-            />
-          ) : view.name === "form" ? (
-            <ActionForm
-              kind={view.kind}
-              draft={view.draft}
-              onBack={goHome}
-              onReady={(action) => setView({ name: "action", action })}
-            />
-          ) : (
-            <ActionCard
-              key={view.action.id}
-              initial={view.action}
-              isSuperAdmin={Boolean(feed?.isSuperAdmin)}
-              onDone={goHome}
-              onChanged={() => void refresh()}
-            />
-          )}
+
+          <Composer key={chat.id} store={store} chat={chat} working={working} notice={state.notice} inputRef={inputRef} />
+          {dropping ? <div className={cx("bot-soltar")}>Suelta aquí el comprobante</div> : null}
         </div>
       </section>
     </>
   );
 }
 
-function Home({
-  feed,
-  feedError,
-  onPick,
-  onOpen,
-  onRetry,
-}: {
-  feed: Feed | null;
-  feedError: string | null;
-  onPick: (kind: BotKind, draft: BotDraft | null) => void;
-  onOpen: (action: BotActionView) => void;
-  onRetry: () => void;
-}) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ blocked: boolean; text: string } | null>(null);
-  const inputId = useId();
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      const res = await callBot<{ draft?: BotDraft; message?: string }>({ op: "interpret", message: text });
-      if (res.draft) onPick(res.draft.kind, res.draft);
-      else setNotice({ blocked: true, text: res.message ?? "Eso no lo puedo hacer." });
-    } catch (error) {
-      setNotice({ blocked: false, text: messageOf(error) });
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function Home({ store, chats, onPick, onOpenChat }: { store: BotChatStore; chats: Chat[]; onPick: (option: Option) => void; onOpenChat: (id: string) => void }) {
+  const { feed, feedError } = store.getState();
+  const mine = chats.filter(waiting).sort((a, b) => b.at - a.at).slice(0, 3);
+  const pending = feed?.pending ?? [];
   return (
-    <>
+    <div>
+      <h2 className={cx("bot-titular")}>¿Qué necesitas hacer?</h2>
+      <p className={cx("bot-ayuda")}>Escríbelo abajo, elige una acción o pega un comprobante.</p>
       {feedError ? (
-        <div className={styles.error} role="alert">
-          <p>{feedError}</p>
-          <button type="button" className={styles.link} onClick={onRetry}>Reintentar</button>
+        <p className={cx("bot-falla")} role="alert">
+          {feedError} <button type="button" onClick={() => void store.refresh()}>Reintentar</button>
+        </p>
+      ) : null}
+      {mine.length || pending.length ? (
+        <div className={cx("bot-pendientes")}>
+          <ul className={cx("bot-lista")}>
+            {pending.map((action) => (
+              <Pending key={action.id} text={`${feed?.isSuperAdmin ? "Por aprobar" : "Espera aprobación"}: ${actionTitle(action)}`} onClick={() => store.openAction(action)} />
+            ))}
+            {mine.map((c) => <Pending key={c.id} text={`Por confirmar: ${c.title}`} onClick={() => onOpenChat(c.id)} />)}
+          </ul>
         </div>
       ) : null}
-
-      <form onSubmit={submit} className={styles.ask}>
-        <label htmlFor={inputId}>¿Qué necesitas hacer?</label>
-        <textarea
-          id={inputId}
-          rows={2}
-          maxLength={500}
-          value={text}
-          placeholder="Ej.: recupera el saldo de la cuenta baneada de Ana"
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-        <button type="submit" className={styles.primary} disabled={busy || !text.trim()}>
-          {busy ? "Leyendo…" : "Continuar"}
-        </button>
-      </form>
-      {notice ? (
-        <div className={notice.blocked ? styles.blocked : styles.error} role="alert">
-          {notice.blocked ? <strong>Bloqueado</strong> : null}
-          <p>{notice.text}</p>
+      {GROUPS.map((group) => (
+        <div key={group} className={cx("bot-grupo")}>
+          <h3 className={cx("bot-rotulo")}>{group}</h3>
+          <ul className={cx("bot-lista")}>
+            {KIND_ORDER.filter((kind) => FLOWS[kind].group === group).map((kind) => (
+              <li key={kind}>
+                <button type="button" className={cx("bot-accion")} onClick={() => onPick({ label: BOT_ACTIONS[kind].title, order: `accion:${kind}` })}>
+                  <span className={cx("bot-ficha")}><Icon d={FLOWS[kind].icon} size={16} /></span>
+                  <span className={cx("bot-texto")}><strong>{BOT_ACTIONS[kind].title}</strong><span>{BOT_ACTIONS[kind].hint}</span></span>
+                  <Icon d={ICON.next} size={14} className={cx("bot-flecha")} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {feed?.recent.length ? (
+        <div className={cx("bot-grupo")}>
+          <h3 className={cx("bot-rotulo")}>Últimas acciones</h3>
+          <ul className={cx("bot-lista")}>
+            {feed.recent.map((action) => <Recent key={action.id} action={action} onClick={() => store.openAction(action)} />)}
+          </ul>
         </div>
       ) : null}
-
-      {feed?.pending.length ? (
-        <ActionList title={feed.isSuperAdmin ? "Por aprobar" : "Esperan aprobación"} actions={feed.pending} onOpen={onOpen} />
-      ) : null}
-
-      <h3 className={styles.sectionTitle}>O elige una acción</h3>
-      <ul className={styles.actions}>
-        {BOT_KINDS_ORDER.map((kind) => (
-          <li key={kind}>
-            <button type="button" onClick={() => onPick(kind, null)}>
-              <span>
-                <strong>{BOT_ACTIONS[kind].title}</strong>
-                <small>{BOT_ACTIONS[kind].hint}</small>
-              </span>
-              <Chevron />
-            </button>
-          </li>
-        ))}
-      </ul>
-
-      {feed?.recent.length ? <ActionList title="Últimas acciones" actions={feed.recent} onOpen={onOpen} /> : null}
-    </>
+    </div>
   );
 }
 
-// Lo más pedido primero.
-const BOT_KINDS_ORDER = [...BOT_KINDS].sort((a, b) => Number(b === "recargar") - Number(a === "recargar"));
-
-function Chevron() {
+function Pending({ text, onClick }: { text: string; onClick: () => void }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+    <li>
+      <button type="button" className={cx("bot-accion")} onClick={onClick}>
+        <span className={cx("bot-texto bot-corta")}>{text}</span>
+        <Icon d={ICON.next} size={14} className={cx("bot-flecha")} />
+      </button>
+    </li>
   );
 }
 
-function statusLabel(action: BotActionView) {
-  return action.stuck ? "Hay que revisarla" : STATUS[action.status];
-}
-
-function tone(action: BotActionView) {
-  if (action.stuck || action.status === "partial") return "warn";
-  if (action.status === "failed" || action.status === "rejected") return "bad";
-  if (action.status === "succeeded") return "good";
-  return "wait";
-}
-
-function ActionList({ title, actions, onOpen }: { title: string; actions: BotActionView[]; onOpen: (a: BotActionView) => void }) {
+function Recent({ action, onClick }: { action: BotActionView; onClick: () => void }) {
+  const [label, tone] = action.stuck ? ["Hay que revisarla", "aviso"] : STATUS[action.status];
   return (
-    <section>
-      <h3 className={styles.sectionTitle}>{title}</h3>
-      <ul className={styles.actions}>
-        {actions.map((action) => (
-          <li key={action.id}>
-            <button type="button" onClick={() => onOpen(action)}>
-              <span>
-                <strong>{action.summary.title}</strong>
-                <small>
-                  {action.clienteName}
-                  {action.amountCents ? ` · ${usd(action.amountCents)}` : ""}
-                </small>
-              </span>
-              <em data-tone={tone(action)}>{statusLabel(action)}</em>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <li>
+      <button type="button" className={cx("bot-accion")} onClick={onClick}>
+        <span className={cx("bot-texto")}>
+          <strong>{action.summary.title}</strong>
+          <span>{action.clienteName}{action.amountCents ? ` · ${usd(action.amountCents)}` : ""}</span>
+        </span>
+        <span className={cx("bot-estado")} data-tono={tone}>{label}</span>
+      </button>
+    </li>
   );
 }
 
-function ClientePicker({
-  label,
-  hint,
-  value,
-  onChange,
+function ChatList({
+  chats, activeId, busy, onHide, onNew, onOpen, onDelete,
 }: {
-  label: string;
-  hint: string | null;
-  value: ClienteInfo | null;
-  onChange: (cliente: ClienteInfo | null) => void;
+  chats: Chat[];
+  activeId: string;
+  busy: Record<string, string>;
+  onHide: () => void;
+  onNew: () => void;
+  onOpen: (id: string) => void;
+  onDelete: (id: string) => void;
 }) {
-  const [query, setQuery] = useState(hint ?? "");
-  const [hits, setHits] = useState<ClienteHit[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const inputId = useId();
+  const [filter, setFilter] = useState("");
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const q = filter.trim().toLowerCase();
+  const seen = [...chats]
+    .sort((a, b) => b.at - a.at)
+    .filter((c) => !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.text.toLowerCase().includes(q)));
+  const days = [...new Set(seen.map((c) => dayGroup(c.at)))];
+  return (
+    <aside className={cx("bot-lateral")} aria-label="Tus chats">
+      <div className={cx("bot-lateral-cab")}>
+        <span>Tus chats</span>
+        <button type="button" className={cx("bot-ico solo-compacto")} onClick={onHide} aria-label="Ocultar la lista de chats"><Icon d={ICON.back} /></button>
+      </div>
+      <button type="button" className={cx("bot-nuevo")} onClick={onNew}><Icon d={ICON.plus} size={16} />Nuevo chat</button>
+      {chats.length >= 6 || filter ? (
+        <label className={cx("bot-filtro")}>
+          <Icon d={ICON.search} size={16} />
+          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Buscar chat" aria-label="Buscar chat" />
+        </label>
+      ) : null}
+      <div className={cx("bot-chats")}>
+        {seen.length ? null : <p className={cx("bot-nada")}>Ningún chat coincide con tu búsqueda.</p>}
+        {days.map((day) => (
+          <div key={day}>
+            <h3 className={cx("bot-rotulo")}>{day}</h3>
+            <ul>
+              {seen.filter((c) => dayGroup(c.at) === day).map((c) => (
+                <li key={c.id} className={cx(c.id === activeId && "activo", !c.read && "sin-leer")}>
+                  <button type="button" className={cx("bot-chat")} aria-current={c.id === activeId || undefined} onClick={() => onOpen(c.id)}>
+                    <span className={cx("bot-chat-1")}><span className={cx("bot-corta")}>{c.title}</span><time>{clock(c.at)}</time></span>
+                    <span className={cx("bot-chat-2")}>
+                      {waiting(c) && busy[c.id] == null ? (
+                        <span className={cx("bot-pastilla")}>Por confirmar</span>
+                      ) : (
+                        <span className={cx("bot-corta")}>{busy[c.id] != null ? "Escribiendo…" : (c.messages.at(-1)?.text ?? "Sin mensajes")}</span>
+                      )}
+                      {c.read ? null : <span className={cx("bot-punto")} role="img" aria-label="Sin leer" />}
+                    </span>
+                  </button>
+                  {c.messages.length && busy[c.id] == null ? (
+                    <button
+                      type="button"
+                      className={cx("bot-ico bot-borrar", deleting === c.id && "seguro")}
+                      aria-label={deleting === c.id ? `Confirmar: eliminar ${c.title}` : `Eliminar ${c.title}`}
+                      onClick={() => (deleting === c.id ? onDelete(c.id) : setDeleting(c.id))}
+                    >
+                      {deleting === c.id ? "Eliminar" : <Icon d={ICON.trash} size={16} />}
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
 
-  useEffect(() => {
-    if (value || query.trim().length < 2) return;
-    let stale = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await callBot<{ clientes: ClienteHit[] }>({ op: "search", query });
-        if (!stale) {
-          setHits(res.clientes);
-          setError(null);
-        }
-      } catch (e) {
-        if (!stale) setError(messageOf(e));
-      }
-    }, 300);
-    return () => {
-      stale = true;
-      window.clearTimeout(timer);
-    };
-  }, [query, value]);
-
-  async function choose(id: string) {
-    setLoading(true);
-    setError(null);
-    try {
-      onChange((await callBot<{ cliente: ClienteInfo }>({ op: "cliente", clienteId: id })).cliente);
-    } catch (e) {
-      setError(messageOf(e));
-    } finally {
-      setLoading(false);
-    }
+function Bubble({
+  message, attachment, editable, checked, voucherUrl, onEdit, onCheck, onLoad,
+}: {
+  message: Message;
+  attachment: Attachment | undefined;
+  editable: boolean;
+  checked: boolean;
+  voucherUrl: string | null | undefined;
+  onEdit: (key: string, label: string) => void;
+  onCheck: () => void;
+  onLoad: () => void;
+}) {
+  const mine = message.from === "yo" && "yo";
+  if (message.type === "resumen" && message.action) {
+    return <Summary action={message.action} editable={editable} checked={checked} voucherUrl={voucherUrl} onEdit={onEdit} onCheck={onCheck} />;
   }
-
-  if (value) {
+  if (message.type === "archivo") {
     return (
-      <div className={styles.field}>
-        <span className={styles.label}>{label}</span>
-        <div className={styles.chosen}>
-          <span>
-            <strong>{value.name}</strong>
-            <small>{value.hasWallet ? `Cartera: ${usd(value.walletCents)}` : "Sin cartera en el panel"}</small>
-          </span>
-          <button type="button" className={styles.link} onClick={() => onChange(null)}>Cambiar</button>
+      <div className={cx("bot-msj nuevo archivo", mine, attachment?.image && "con-foto")}>
+        {attachment?.image ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element -- archivo local, aún sin subir */}
+            <a href={attachment.url} target="_blank" rel="noopener"><img src={attachment.url} alt="Ver comprobante" onLoad={onLoad} /></a>
+            <span>{message.text}</span>
+          </>
+        ) : (
+          <>
+            <Icon d={ICON.clip} size={16} />
+            {attachment ? <a href={attachment.url} target="_blank" rel="noopener">{message.text}</a> : <span>{message.text}</span>}
+          </>
+        )}
+      </div>
+    );
+  }
+  if (message.type === "ok" || message.type === "error" || message.type === "aviso") {
+    return (
+      <div className={cx("bot-msj nuevo", message.type)}>
+        <Icon d={ICON[message.type]} />
+        <div>
+          <p>{message.text}</p>
+          {message.lines?.length ? <ul className={cx("bot-lineas")}>{message.lines.map((line) => <li key={line}>{line}</li>)}</ul> : null}
+          {message.at ? (
+            <small>{new Date(message.at).toLocaleString("es-PE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}</small>
+          ) : null}
         </div>
       </div>
     );
   }
-  const short = query.trim().length < 2;
-  return (
-    <div className={styles.field}>
-      <label htmlFor={inputId}>{label}</label>
-      <input
-        id={inputId}
-        value={query}
-        autoComplete="off"
-        placeholder="Nombre o correo"
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setHits(null);
-        }}
-      />
-      {error ? <p className={styles.fieldError} role="alert">{error}</p> : null}
-      {loading ? <p className={styles.help}>Cargando sus cuentas…</p> : null}
-      {!loading && !short && hits ? (
-        hits.length ? (
-          <ul className={styles.hits}>
-            {hits.map((hit) => (
-              <li key={hit.id}><button type="button" onClick={() => void choose(hit.id)}>{hit.name}</button></li>
-            ))}
-          </ul>
-        ) : (
-          <p className={styles.help}>No encontré clientes con ese nombre.</p>
-        )
-      ) : null}
-    </div>
-  );
+  return <div className={cx("bot-msj nuevo", mine)}>{message.text}</div>;
 }
 
-function AccountSelect({
-  label,
-  cliente,
-  value,
-  onChange,
-  emptyLabel,
-  receiving,
+function Summary({
+  action, editable, checked, voucherUrl, onEdit, onCheck,
 }: {
-  label: string;
-  cliente: ClienteInfo;
-  value: string;
-  onChange: (id: string) => void;
-  /** Texto de la opción "ninguna" cuando la cuenta es opcional. */
-  emptyLabel: string | null;
-  receiving: boolean;
+  action: BotActionView;
+  editable: boolean;
+  checked: boolean;
+  voucherUrl: string | null | undefined;
+  onEdit: (key: string, label: string) => void;
+  onCheck: () => void;
 }) {
-  const id = useId();
-  return (
-    <div className={styles.field}>
-      <label htmlFor={id}>{label}</label>
-      <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
-        <option value="">{emptyLabel ?? "Elige una cuenta"}</option>
-        {cliente.accounts.map((a) => (
-          <option key={a.advertiserId} value={a.advertiserId} disabled={receiving && (a.disabled || a.blocked)}>
-            {a.name} · {usd(a.balanceCents)}
-            {a.disabled ? " · inactiva" : ""}
-            {a.blocked ? " · bloqueada" : ""}
-          </option>
-        ))}
-      </select>
-      {cliente.accounts.length === 0 ? <p className={styles.help}>Este cliente no tiene cuentas vinculadas.</p> : null}
-    </div>
-  );
-}
-
-/** Coincidencia única por ID o nombre; si hay duda, elige soporte. */
-function matchAccount(cliente: ClienteInfo, hint: string | null): string {
-  if (!hint) return "";
-  const q = hint.trim().toLowerCase();
-  const hits = cliente.accounts.filter((a) => a.advertiserId === q || a.name.toLowerCase().includes(q));
-  return hits.length === 1 ? hits[0].advertiserId : "";
-}
-
-function ActionForm({
-  kind,
-  draft,
-  onBack,
-  onReady,
-}: {
-  kind: BotKind;
-  draft: BotDraft | null;
-  onBack: () => void;
-  onReady: (action: BotActionView) => void;
-}) {
-  const [cliente, setCliente] = useState<ClienteInfo | null>(null);
-  const [target, setTarget] = useState<ClienteInfo | null>(null);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState(kind === "vincular" ? (draft?.cuentaDestino ?? draft?.cuenta ?? "").replace(/\D/g, "") : "");
-  const [amount, setAmount] = useState(draft?.monto ?? "");
-  const [currency, setCurrency] = useState<"USD" | "PEN">(draft?.moneda ?? (kind === "recargar" ? "PEN" : "USD"));
-  const [newName, setNewName] = useState(draft?.nombreNuevo ?? "");
-  const [reason, setReason] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const ids = useId();
-
-  const between = kind === "entre_clientes";
-  const needsFrom = ["transferir", "recuperar", "renombrar", "desvincular"].includes(kind);
-  const needsTo = ["asignar", "transferir"].includes(kind);
-  const money = ["asignar", "recargar", "transferir", "recuperar", "entre_clientes"].includes(kind);
-  const needsReason = between || kind === "desvincular";
-  const receiver = between ? target : cliente;
-
-  function pickCliente(next: ClienteInfo | null) {
-    setCliente(next);
-    setFrom(next ? matchAccount(next, draft?.cuenta ?? null) : "");
-    if (!between && kind !== "vincular") setTo(next ? matchAccount(next, draft?.cuentaDestino ?? null) : "");
-  }
-  function pickTarget(next: ClienteInfo | null) {
-    setTarget(next);
-    setTo(next ? matchAccount(next, draft?.cuentaDestino ?? null) : "");
-  }
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (busy) return;
-    if (!cliente) return setError("Elige el cliente de la lista.");
-    if (between && !target) return setError("Elige el cliente que recibe el saldo.");
-    if (kind === "recargar" && !file) return setError("Adjunta el comprobante del pago.");
-    if (file && file.size > 4 * 1024 * 1024) return setError("El comprobante debe pesar menos de 4 MB.");
-    setBusy(true);
-    setError(null);
-    try {
-      const { action } = await callBot<{ action: BotActionView }>(
-        {
-          op: "prepare",
-          kind,
-          clienteId: cliente.id,
-          targetClienteId: target?.id ?? null,
-          fromAdvertiserId: from || null,
-          toAdvertiserId: to || null,
-          amount,
-          currency,
-          newName,
-          reason,
-        },
-        file,
-      );
-      onReady(action);
-    } catch (e) {
-      setError(messageOf(e));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} className={styles.form}>
-      <div className={styles.formHead}>
-        <button type="button" className={styles.link} onClick={onBack}>Volver</button>
-        <h3>{BOT_ACTIONS[kind].title}</h3>
-        <p>{BOT_ACTIONS[kind].hint}</p>
-      </div>
-
-      <ClientePicker label={between ? "Cliente que pierde el saldo" : "Cliente"} hint={draft?.cliente ?? null} value={cliente} onChange={pickCliente} />
-
-      {cliente && (needsFrom || between) ? (
-        <AccountSelect
-          label={kind === "renombrar" || kind === "desvincular" ? "Cuenta ads" : "Sale de"}
-          cliente={cliente}
-          value={from}
-          onChange={setFrom}
-          emptyLabel={between ? `Su cartera · ${usd(cliente.walletCents)}` : null}
-          receiving={false}
-        />
-      ) : null}
-
-      {between ? (
-        <ClientePicker label="Cliente que recibe" hint={draft?.clienteDestino ?? null} value={target} onChange={pickTarget} />
-      ) : null}
-
-      {receiver && (needsTo || between || kind === "recargar") ? (
-        <AccountSelect
-          label="Va a"
-          cliente={receiver}
-          value={to}
-          onChange={setTo}
-          emptyLabel={needsTo ? null : "Su cartera"}
-          receiving
-        />
-      ) : null}
-
-      {kind === "vincular" ? (
-        <div className={styles.field}>
-          <label htmlFor={`${ids}-adv`}>ID de la cuenta ads</label>
-          <input id={`${ids}-adv`} inputMode="numeric" autoComplete="off" value={to} placeholder="Solo números" onChange={(e) => setTo(e.target.value.replace(/\D/g, ""))} />
-          <p className={styles.help}>Lo ves en Ads Manager, junto al nombre de la cuenta.</p>
-        </div>
-      ) : null}
-
-      {money ? (
-        <div className={styles.field}>
-          <label htmlFor={`${ids}-amount`}>{kind === "recargar" ? "Monto que pagó" : "Monto en USD"}</label>
-          <div className={styles.amount}>
-            {kind === "recargar" ? (
-              <select aria-label="Moneda" value={currency} onChange={(e) => setCurrency(e.target.value === "USD" ? "USD" : "PEN")}>
-                <option value="PEN">S/</option>
-                <option value="USD">USD</option>
-              </select>
-            ) : null}
-            <input id={`${ids}-amount`} inputMode="decimal" autoComplete="off" value={amount} placeholder={kind === "recuperar" ? "Vacío = todo" : "0.00"} onChange={(e) => setAmount(e.target.value)} />
-          </div>
-          {kind === "recargar" ? <p className={styles.help}>Escribe el mismo monto del comprobante. La comisión se descuenta sola.</p> : null}
-        </div>
-      ) : null}
-
-      {kind === "recargar" ? (
-        <div className={styles.field}>
-          <label htmlFor={`${ids}-file`}>Comprobante</label>
-          <input id={`${ids}-file`} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          <p className={styles.help}>Foto o PDF de hasta 4 MB.</p>
-        </div>
-      ) : null}
-
-      {kind === "renombrar" ? (
-        <div className={styles.field}>
-          <label htmlFor={`${ids}-name`}>Nombre nuevo</label>
-          <input id={`${ids}-name`} maxLength={100} autoComplete="off" value={newName} onChange={(e) => setNewName(e.target.value)} />
-        </div>
-      ) : null}
-
-      {needsReason ? (
-        <div className={styles.field}>
-          <label htmlFor={`${ids}-reason`}>Motivo</label>
-          <input id={`${ids}-reason`} maxLength={300} autoComplete="off" value={reason} placeholder="Queda guardado con tu nombre" onChange={(e) => setReason(e.target.value)} />
-        </div>
-      ) : null}
-
-      {error ? <div className={styles.error} role="alert"><p>{error}</p></div> : null}
-      <button type="submit" className={styles.primary} disabled={busy}>
-        {busy ? (kind === "recargar" ? "Leyendo el comprobante…" : "Revisando…") : "Revisar antes de hacerlo"}
+  const { summary, kind } = action;
+  // El monto va grande arriba. En una recarga lo que se corrige es lo que pagó, no lo que recibe.
+  const shown = summary.rows.filter((row) => !(action.amountCents && ["Monto", "Recibe"].includes(row.label)));
+  const edit = (key: string | null, label: string) =>
+    editable && key ? (
+      <button type="button" className={cx("bot-ico bot-cambiar")} title="Cambiar" aria-label={`Cambiar ${label.toLowerCase()}`} onClick={() => onEdit(key, label)}>
+        <Icon d={ICON.pencil} size={14} />
       </button>
-    </form>
-  );
-}
-
-function ActionCard({
-  initial,
-  isSuperAdmin,
-  onDone,
-  onChanged,
-}: {
-  initial: BotActionView;
-  isSuperAdmin: boolean;
-  onDone: () => void;
-  onChanged: () => void;
-}) {
-  const [action, setAction] = useState(initial);
-  const [checked, setChecked] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const { summary, result, status } = action;
-  const preparing = status === "prepared";
-  const deciding = status === "pending_approval" && isSuperAdmin;
-  const needsApproval = action.approvalReasons.length > 0;
-
-  async function run(op: "confirm" | "cancel" | "approve" | "reject") {
-    if (busy) return;
-    setBusy(op);
-    setError(null);
-    try {
-      const res = await callBot<{ action: BotActionView }>({ op, id: action.id, confirmed: checked });
-      if (op === "cancel") return onDone();
-      setAction({ ...res.action, voucherUrl: action.voucherUrl });
-      onChanged();
-    } catch (e) {
-      // Si ya venció no hay nada que cancelar: igual se vuelve al inicio.
-      if (op === "cancel") return onDone();
-      setError(messageOf(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
+    ) : null;
   return (
-    <div className={styles.form}>
-      <div className={styles.formHead}>
-        {busy ? null : <button type="button" className={styles.link} onClick={() => (preparing ? void run("cancel") : onDone())}>{preparing ? "Cancelar" : "Volver"}</button>}
-        <h3>{summary.title}</h3>
-        <p>{preparing ? "Revisa que todo esté bien. Todavía no se movió nada." : statusLabel(action)}</p>
+    <div className={cx("bot-msj nuevo resumen", editable && "vigente")}>
+      <div className={cx("bot-resumen-cab")}>
+        <div>
+          <p>{kind === "recargar" ? `${summary.title} · recibe` : summary.title}</p>
+          {action.amountCents ? <p className={cx("bot-cifra")}>{usd(action.amountCents)}</p> : null}
+        </div>
+        {action.amountCents && kind !== "recargar" ? edit("monto", "Monto") : null}
       </div>
-
-      {result ? (
-        <div className={status === "partial" ? styles.warn : styles.success} role="status">
-          <strong>{result.message}</strong>
-          {result.steps.length > 1 || status === "partial" ? <ul>{result.steps.map((s) => <li key={s}>{s}</li>)}</ul> : null}
-          {result.notes.map((n) => <p key={n}>{n}</p>)}
-        </div>
-      ) : action.error ? (
-        <div className={styles.error} role="alert">
-          <p>{action.error}</p>
-          {action.amountCents ? <p>Mira el saldo del cliente antes de volver a intentarlo.</p> : null}
-        </div>
-      ) : status === "pending_approval" && !deciding ? (
-        <div className={styles.warn} role="status"><p>Un super admin ya recibió el aviso. Nada se mueve hasta que lo apruebe.</p></div>
-      ) : action.stuck ? (
-        <div className={styles.warn} role="alert"><p>Se cortó antes de terminar. No la repitas: revisa el saldo del cliente y en TikTok.</p></div>
-      ) : null}
-
-      <dl className={styles.rows}>
-        {summary.rows.map((row) => (
-          <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>
-        ))}
-        {preparing ? null : <div><dt>Lo pidió</dt><dd>{action.actorEmail}</dd></div>}
+      <dl>
+        {shown.map((row) => {
+          const key = fieldForRow(kind, row.label);
+          return (
+            <div key={row.label}>
+              <dt>{row.label}</dt>
+              <dd className={cx(/^\d{6,}$/.test(row.value) && "cifras")}>{row.value}</dd>
+              {edit(key, key ? (fieldOf(kind, key)?.label ?? row.label) : row.label)}
+            </div>
+          );
+        })}
       </dl>
-      {action.voucherUrl ? <a className={styles.link} href={action.voucherUrl} target="_blank" rel="noreferrer">Ver comprobante</a> : null}
-
-      {(preparing || deciding) && summary.warnings.length ? (
-        <div className={styles.warn}>{summary.warnings.map((w) => <p key={w}>{w}</p>)}</div>
-      ) : null}
-      {(preparing || status === "pending_approval") && needsApproval ? (
-        <div className={styles.warn}>
-          <strong>Necesita aprobación</strong>
-          {action.approvalReasons.map((r) => <p key={r}>{r}</p>)}
+      {voucherUrl ? <a className={cx("bot-enlace")} href={voucherUrl} target="_blank" rel="noreferrer">Ver comprobante</a> : null}
+      {summary.warnings.length || action.approvalReasons.length ? (
+        <div className={cx("bot-resumen-nota")}>
+          {action.approvalReasons.map((reason) => <p key={reason}><strong>Necesita aprobación:</strong> {reason}</p>)}
+          {summary.warnings.map((warning) => <p key={warning}>{warning}</p>)}
         </div>
       ) : null}
-      {preparing && summary.mustConfirm ? (
-        <label className={styles.check}>
-          <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+      {editable && summary.mustConfirm ? (
+        <label className={cx("bot-casilla")}>
+          <input type="checkbox" checked={checked} onChange={onCheck} />
           <span>{summary.mustConfirm}</span>
         </label>
       ) : null}
+    </div>
+  );
+}
 
-      {error ? <div className={styles.error} role="alert"><p>{error}</p></div> : null}
+function Composer({
+  store, chat, working, notice, inputRef,
+}: {
+  store: BotChatStore;
+  chat: Chat;
+  working: boolean;
+  notice: string;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}) {
+  const [text, setDraft] = useState(() => store.drafts.get(chat.id) ?? "");
+  const [hits, setHits] = useState<Option[]>([]);
+  const [marked, setMarked] = useState(-1);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const field = store.currentField(chat);
+  const wantsFile = field?.type === "archivo" && !working;
+  const accepts = store.acceptsFile(chat);
+  const setText = (value: string) => {
+    store.drafts.set(chat.id, value);
+    setDraft(value);
+  };
 
-      {preparing ? (
-        <button type="button" className={styles.primary} disabled={Boolean(busy) || (Boolean(summary.mustConfirm) && !checked)} onClick={() => void run("confirm")}>
-          {busy ? "Trabajando, no cierres…" : needsApproval ? "Pedir aprobación" : "Confirmar"}
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.style.height = "";
+    if (text) input.style.height = `${Math.min(input.scrollHeight, 112)}px`;
+  }, [text, inputRef]);
+
+  useEffect(() => {
+    let stale = false;
+    const timer = window.setTimeout(async () => {
+      const found = text.trim() ? await store.suggest(text).catch((): Option[] => []) : [];
+      if (stale) return;
+      setHits(found);
+      setMarked(-1);
+    }, text.trim() ? 250 : 0);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [store, text]);
+
+  function send(option: Option) {
+    if (working) return;
+    setText("");
+    setHits([]);
+    void store.send(option);
+    inputRef.current?.focus();
+  }
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    if (hits.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const size = hits.length + 1;
+      setMarked((m) => ((m + 1 + (event.key === "ArrowDown" ? 1 : -1) + size) % size) - 1);
+    } else if (hits.length && event.key === "Escape") {
+      event.preventDefault();
+      setHits([]);
+    } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (hits[marked]) send(hits[marked]);
+      else if (text.trim()) send({ label: text });
+    }
+  }
+
+  const placeholder =
+    field?.placeholder ?? (chat.flow?.step === "confirmar" ? "Escribe «sí» para confirmar" : chat.messages.length ? "Escribe tu mensaje" : "Ej.: dale una cuenta libre a Ana");
+
+  return (
+    <div className={cx("bot-pie")}>
+      {notice ? <p className={cx("bot-aviso")} role="alert">{notice}</p> : null}
+      {hits.length ? (
+        <ul className={cx("bot-sugerencias")} id="ops-bot-hits" role="listbox" aria-label="Sugerencias">
+          {hits.map((hit, i) => (
+            <li
+              key={`${hit.pick?.id}${hit.label}`}
+              id={`ops-bot-hit-${i}`}
+              role="option"
+              aria-selected={i === marked}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => send(hit)}
+            >
+              <span className={cx("bot-corta")}>{hit.label}</span>
+              {hit.detail ? <small className={cx("bot-corta")}>{hit.detail}</small> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <form
+        className={cx("bot-caja")}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (text.trim()) send({ label: text });
+        }}
+      >
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,application/pdf"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void store.sendFile(file);
+          }}
+        />
+        {accepts ? (
+          <button type="button" className={cx("bot-ico", wantsFile && "resalta")} onClick={() => fileRef.current?.click()} aria-label="Adjuntar comprobante" title="Adjuntar comprobante">
+            <Icon d={ICON.clip} />
+          </button>
+        ) : null}
+        <textarea
+          ref={inputRef}
+          rows={1}
+          maxLength={500}
+          value={text}
+          placeholder={placeholder}
+          inputMode={field?.type === "monto" && !field.payment ? "decimal" : "text"}
+          aria-label="Escribe tu mensaje"
+          aria-controls={hits.length ? "ops-bot-hits" : undefined}
+          aria-activedescendant={marked >= 0 ? `ops-bot-hit-${marked}` : undefined}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <button type="submit" className={cx("bot-ico bot-enviar")} aria-label="Enviar" disabled={working || !text.trim()}>
+          <Icon d={ICON.send} />
         </button>
-      ) : deciding ? (
-        <div className={styles.pair}>
-          <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => void run("reject")}>{busy === "reject" ? "Rechazando…" : "Rechazar"}</button>
-          <button type="button" className={styles.primary} disabled={Boolean(busy)} onClick={() => void run("approve")}>{busy === "approve" ? "Trabajando…" : "Aprobar y hacer"}</button>
-        </div>
-      ) : (
-        <button type="button" className={styles.secondary} onClick={onDone}>Hacer otra cosa</button>
-      )}
+      </form>
     </div>
   );
 }

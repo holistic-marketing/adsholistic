@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session.server";
+import { findHecomClientesByEmail } from "@/lib/hecom/clientes.server";
 import { getActingAsCliente } from "@/lib/hecom/selected-cliente.server";
 import { buscarClientes } from "@/lib/ops/assistant-tools.server";
-import { loadBotCliente } from "@/lib/ops/support-bot/accounts.server";
+import { listFreeAccounts, loadBotCliente } from "@/lib/ops/support-bot/accounts.server";
 import type { BotActor } from "@/lib/ops/support-bot/execute.server";
 import { interpretMessage } from "@/lib/ops/support-bot/interpret.server";
 import { BLOCKED_MESSAGE, BotError, parseBotInput } from "@/lib/ops/support-bot/policy";
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
 
     switch (body.op) {
       case "list":
-        return reply({ isSuperAdmin: actor.isSuperAdmin, ...(await listActions(actor)) });
+        return reply({ userId: actor.id, isSuperAdmin: actor.isSuperAdmin, ...(await listActions(actor)) });
 
       case "interpret": {
         const message = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
@@ -97,11 +98,20 @@ export async function POST(request: Request) {
       }
 
       case "search": {
-        const found = await buscarClientes({ texto: String(body.query ?? "").slice(0, 80) });
+        const query = String(body.query ?? "").trim().slice(0, 120);
+        // Un correo completo se busca exacto y en vivo: vale también para clientes recién creados.
+        if (/^\S+@\S+\.\S+$/.test(query)) {
+          const clientes = (await findHecomClientesByEmail(query)).filter((c) => !/^\[DUP\]/i.test(c.name));
+          return reply({ clientes: clientes.map((c) => ({ id: c.id, name: c.name, detail: query.toLowerCase() })) });
+        }
+        const found = await buscarClientes({ texto: query });
         return reply({
           clientes: (found.coincidencias ?? []).map((c) => ({ id: c.cliente_id, name: c.nombre })),
         });
       }
+
+      case "libres":
+        return reply(await listFreeAccounts());
 
       case "cliente": {
         const cliente = await loadBotCliente(uuid(body.clienteId));

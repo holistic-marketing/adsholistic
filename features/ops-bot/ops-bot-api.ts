@@ -1,4 +1,4 @@
-export type ClienteHit = { id: string; name: string };
+export type ClienteHit = { id: string; name: string; detail?: string };
 
 export type ClienteInfo = {
   id: string;
@@ -16,7 +16,25 @@ export type ClienteInfo = {
   }>;
 };
 
-export async function callBot<T>(body: Record<string, unknown>, file?: File | null): Promise<T> {
+export type FreeAccounts = {
+  accounts: Array<{ advertiserId: string; name: string; bmBucket: string }>;
+  failed: string[];
+};
+
+export class BotCallError extends Error {
+  constructor(
+    message: string,
+    /** No se sabe si se hizo: hay que mirar antes de repetir. */
+    readonly uncertain: boolean,
+  ) {
+    super(message);
+    this.name = "BotCallError";
+  }
+}
+
+export type CallBot = <T>(body: Record<string, unknown>, file?: File | null) => Promise<T>;
+
+export const callBot: CallBot = async <T>(body: Record<string, unknown>, file?: File | null): Promise<T> => {
   let init: RequestInit;
   if (file) {
     const form = new FormData();
@@ -34,9 +52,9 @@ export async function callBot<T>(body: Record<string, unknown>, file?: File | nu
   try {
     response = await fetch("/api/ops/bot", { ...init, credentials: "include", cache: "no-store" });
   } catch {
-    throw new Error(lost);
+    throw new BotCallError(lost, moves);
   }
   const data = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!response.ok || !data) throw new Error(data?.error ?? lost);
+  if (!response.ok || !data) throw new BotCallError(data?.error ?? lost, moves && (!data || response.status >= 500));
   return data;
-}
+};

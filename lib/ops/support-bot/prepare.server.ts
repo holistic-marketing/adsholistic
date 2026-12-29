@@ -5,10 +5,12 @@ import { isStaffBlockedAdvertiserId } from "@/lib/payments/staff-block.server";
 import {
   bucketFromBc,
   findAccountOwner,
+  isFreeAccount,
   loadBotCliente,
   readAdvertiserInfo,
   readLiveAccount,
   requireAccount,
+  suggestedTikTokUsers,
   type BotAccount,
   type BotCliente,
 } from "@/lib/ops/support-bot/accounts.server";
@@ -119,7 +121,11 @@ export async function prepareBotAction(
       readAdvertiserInfo(advertiserId),
       readLiveAccount(advertiserId, bmBucket),
     ]);
-    if (!live) extra.push("No se pudo revisar si la cuenta tiene saldo en TikTok.");
+    const free = (!info || /libre/i.test(info.name)) && (await isFreeAccount(advertiserId, bmBucket));
+    // Una libre de BM 10 o 30 trae cupo de reserva: al entregarla se deja en cero.
+    const quotaIsReset = free && (bmBucket === "10" || bmBucket === "30");
+    if (quotaIsReset) warnings.push("Se entrega sin cupo: después hay que asignarle saldo.");
+    else if (!live) extra.push("No se pudo revisar si la cuenta tiene saldo en TikTok.");
     else if (live.spendableCents > 0 || live.unlimited) {
       extra.push(
         live.unlimited
@@ -131,7 +137,18 @@ export async function prepareBotAction(
     const name = info?.name || `${cliente.name} · BM ${bmBucket}`;
     payload.link = { bmBucket, name };
     rows.push({ label: "Cuenta", value: `${name} · BM ${bmBucket}` }, { label: "ID", value: advertiserId });
-    warnings.push("Esto la pone en su panel. El acceso a Ads Manager se da aparte.");
+    if (free) {
+      const users = await suggestedTikTokUsers(cliente.id);
+      payload.link.free = { accessUserIds: users.map((u) => u.userId) };
+      if (users.length) rows.push({ label: "Acceso en TikTok", value: users.map((u) => u.userName).join(", ") });
+      warnings.push(
+        cliente.organizationId
+          ? "La cuenta toma el nombre del cliente y TikTok invita al correo con el que entra al panel."
+          : "La cuenta toma el nombre del cliente. Como aún no tiene usuario en el panel, no se le envía invitación de TikTok.",
+      );
+    } else {
+      warnings.push("Esto la pone en su panel. El acceso a Ads Manager se da aparte.");
+    }
     return finish();
   }
 
