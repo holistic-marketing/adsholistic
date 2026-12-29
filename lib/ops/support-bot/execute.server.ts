@@ -52,7 +52,8 @@ function friendly(error: unknown): string {
   if (/ledger_transfer_between_wallets|ops_bot_actions/.test(message)) {
     return "Falta activar el bot en la base de datos.";
   }
-  return message;
+  // El aviso del panel habla de opciones que el bot no tiene.
+  return message.replace(/ Tu saldo Holistic no fue modificado\.[\s\S]*$/, " No se movió nada.");
 }
 
 async function moveBetweenWallets(input: {

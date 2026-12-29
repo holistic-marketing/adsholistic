@@ -15,6 +15,7 @@ import {
 import { prepareVoucher } from "@/lib/ops/support-bot/voucher.server";
 import {
   approvalReasons,
+  belowTikTokMinimum,
   BOT_ACTIONS,
   BotError,
   type BotInput,
@@ -32,6 +33,12 @@ export function assertCanReceive(cliente: BotCliente, account: BotAccount | null
   if (!account) return;
   if (account.blocked) throw new BotError("Esa cuenta está bloqueada por gerencia: no puede recibir saldo.", 403);
   if (account.disabled) throw new BotError("La cuenta de destino está suspendida. Elige una activa.", 409);
+}
+
+/** Se frena antes de mover nada: si no, el saldo saldría del origen y quedaría a medio camino. */
+function assertReachesMinimum(amountCents: number, destination: BotAccount | null): void {
+  const problem = destination ? belowTikTokMinimum(amountCents, destination.bmBucket) : null;
+  if (problem) throw new BotError(problem, 409);
 }
 
 /** El saldo de un cliente bloqueado es crédito por cobrar: no se le puede pasar a otro. */
@@ -167,6 +174,7 @@ export async function prepareBotAction(
     payload.voucher = voucher.payload;
     const { quote, analysis, operationCode } = voucher.payload;
     amountCents = quote.creditUsdCents;
+    assertReachesMinimum(amountCents, destination);
     if (voucher.approval) extra.push(voucher.approval);
     if (voucher.mustConfirmArrival) {
       mustConfirm = "Revisé en el banco o Yape que este dinero llegó a una cuenta de Holistic.";
@@ -229,6 +237,7 @@ export async function prepareBotAction(
     );
   }
 
+  assertReachesMinimum(amountCents!, destination);
   rows.push({ label: "Origen", value: fromLabel });
   if (target) rows.push({ label: "Lo recibe", value: target.name });
   rows.push(

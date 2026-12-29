@@ -46,6 +46,8 @@ test("reconoce los pedidos sin IA", () => {
     "Ana pagó por Yape, ponle su recarga": "recargar",
     "asigna 50 a la cuenta de Ana": "asignar",
     "recupera el saldo de la cuenta baneada": "recuperar",
+    "le banearon la cuenta a Rosa": "recuperar",
+    "devuelve el saldo a su tarjeta": "recuperar",
     "transfiere 20 a su otra cuenta": "transferir",
     "quítale 30 de saldo a Ana y asígnalo a Luis": "entre_clientes",
     "cambia el nombre de la cuenta": "renombrar",
@@ -235,6 +237,25 @@ test("preparar: saldo insuficiente se frena y el tope mide lo que recibe el clie
   assert.equal(p.approvals.length, 1);
   assert.ok(p.summary.mustConfirm);
   await assert.rejects(world().prep({ kind: "recargar", clienteId: A, amount: "24" }), /comprobante/);
+});
+
+test("menos de USD 10 a una cuenta de BM 200 o 300 se frena antes de mover nada", async () => {
+  const assign = { kind: "asignar", clienteId: A, toAdvertiserId: ADV2, amount: "9.99" };
+  for (const raw of [assign, { ...transfer, amount: "9.99" }, { ...between, amount: "9.99" }]) {
+    const w = world();
+    await assert.rejects(w.prep(raw), /menos de USD 10 /);
+    assert.equal(w.calls.length, 0);
+  }
+  await world().prep({ ...assign, amount: "10" });
+  await world({ to: { bmBucket: "10" } }).prep(assign);
+  // A la cartera y de vuelta de la cuenta sí se puede con montos chicos.
+  await world().prep({ kind: "recuperar", clienteId: A, fromAdvertiserId: ADV1, amount: "1" });
+  await world().prep({ ...between, toAdvertiserId: undefined, amount: "1" });
+});
+
+test("el error de un retiro no ofrece opciones que el bot no tiene", async () => {
+  const w = world({ reclaimError: "TikTok falló. Tu saldo Holistic no fue modificado. Si el saldo está retenido, pide force ledger (staff)." });
+  await assert.rejects(w.run(transfer), (e) => e.message === "TikTok falló. No se movió nada.");
 });
 
 test("desvincular exige saldo cero; con gasto previo pide aprobación", async () => {
