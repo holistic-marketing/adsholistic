@@ -53,6 +53,9 @@ test("reconoce los pedidos sin IA", () => {
     "cambia el nombre de la cuenta": "renombrar",
     "desvincula la cuenta de Ana": "desvincular",
     "vincula esta cuenta a Ana": "vincular",
+    "dame un cuenta libre y asignale a este correo ana@example.com": "vincular",
+    "asígnale una cuenta ads libre a Luis": "vincular",
+    "asigna 50 dólares a la cuenta libre de Ana": "asignar",
   };
   for (const [text, kind] of Object.entries(cases)) assert.equal(policy.draftFromKeywords(text)?.kind, kind, text);
 });
@@ -119,7 +122,10 @@ function world(over = {}) {
       return found;
     },
     readLiveAccount: async () => live,
-    readAdvertiserInfo: async () => ({ name: "Libre", enabled: true }),
+    readAdvertiserInfo: async () => ({ name: over.adName ?? "Suelta", enabled: true }),
+    isFreeAccount: async () => (calls.push(["isFree"]), Boolean(over.free)),
+    suggestedTikTokUsers: async () => [{ userId: "777777", userName: "Ana P" }],
+    giveFreeAccount: async (args) => (calls.push(["give", plain({ ...args, cliente: args.cliente.id })]), { name: "Ana 201.0 USD - Agencia", linked: over.linked ?? true, notes: [] }),
     findAccountOwner: async () => over.owner ?? null,
     bucketFromBc: () => null,
     ensureAdAccountRow: async () => "row-new",
@@ -132,7 +138,7 @@ function world(over = {}) {
     prepareVoucher: async () => ({ payload: { quote: { creditUsdCents: 60000, feePercent: 5, feeUsdCents: 3000, fxRateUsdPen: 3.8 }, analysis: { paymentDate: null }, operationCode: "123456" }, approval: null, mustConfirmArrival: true }),
   };
   const prepare = load("lib/ops/support-bot/prepare.server.ts", {
-    "@/lib/payments/resolve-funding-bc.server": { probeAgencyBcForAdvertiser: async () => ({ bcId: "bc", bmBucket: "200" }) },
+    "@/lib/payments/resolve-funding-bc.server": { probeAgencyBcForAdvertiser: async () => ({ bcId: "bc", bmBucket: over.bm ?? "200" }) },
     "@/lib/payments/staff-block.server": { isStaffBlockedAdvertiserId: () => false },
     "@/lib/payments/credit-suspension": { isCreditSuspended: () => Boolean(over.creditSuspended) },
     "@/lib/ops/support-bot/accounts.server": accounts,
@@ -280,6 +286,37 @@ test("vincular: cuenta con dueño se bloquea; con saldo pide aprobación", async
   await assert.rejects(world({ owner: { clienteId: B, name: "Luis" } }).prep(raw), /es de Luis/);
   assert.equal((await world().prep(raw)).approvals.length, 1);
   assert.equal((await world({ live: { spendableCents: 0, spentCents: 0, unlimited: false } }).prep(raw)).approvals.length, 0);
+});
+
+test("cuenta libre: se entrega con el proceso del panel y sin cupo de reserva", async () => {
+  const raw = { kind: "vincular", clienteId: A, toAdvertiserId: ADV3 };
+  const w = world({ adName: "Libre 12", free: true, bm: "30" });
+  const p = await w.prep(raw);
+  // El cupo que trae una libre de BM 30 se borra al entregarla: no pide aprobación.
+  assert.equal(p.approvals.length, 0);
+  assert.deepEqual(plain(p.payload.link), { bmBucket: "30", name: "Libre 12", free: { accessUserIds: ["777777"] } });
+  assert.ok(p.summary.rows.some((r) => r.value === "Ana P"));
+  await w.run(raw, { link: plain(p.payload.link) });
+  assert.deepEqual(w.calls.map((c) => c[0]), ["isFree", "give"]);
+  assert.deepEqual(w.calls[1][1], { cliente: A, advertiserId: ADV3, bmBucket: "30", accessUserIds: ["777777"], actorId: "u1" });
+  // En BM 200 el dinero es real: con saldo dentro lo aprueba un super admin.
+  assert.equal((await world({ adName: "Libre 12", free: true }).prep(raw)).approvals.length, 1);
+  await assert.rejects(world({ linked: false }).run(raw, { link: plain(p.payload.link) }), (e) => e.name === "BotPartialError");
+  // Se llama "libre" pero ya no lo es: sigue el camino normal.
+  assert.equal((await world({ adName: "Libre 12", free: false }).prep(raw)).payload.link.free, undefined);
+});
+
+test("la IA no puede colar una cuenta libre en otra acción", () => {
+  const draft = (over) => policy.sanitizeDraft({ accion: "vincular", cuenta_libre: true, bm: "BM 300", cliente: "ana@example.com", ...over });
+  assert.deepEqual([draft({}).cuentaLibre, draft({}).bm, draft({}).cliente], [true, "300", "ana@example.com"]);
+  assert.equal(draft({ accion: "asignar" }).cuentaLibre, false);
+  assert.equal(draft({ cuenta_libre: "sí", bm: "999" }).cuentaLibre, false);
+  assert.equal(draft({ bm: "999" }).bm, null);
+  assert.equal(policy.draftFromKeywords("crea una cuenta libre para Ana"), null);
+  assert.equal(policy.draftFromKeywords("qué cuentas libres hay"), null);
+  // Un solo cliente puesto como "destino", y "30 usd" no es el BM 30.
+  const one = policy.sanitizeDraft({ accion: "asignar", cliente: "null", cliente_destino: "ana@example.com", monto: "30", bm: "30" });
+  assert.deepEqual([one.cliente, one.clienteDestino, one.bm], ["ana@example.com", null, null]);
 });
 
 test("recarga: acredita y recién después asigna", async () => {

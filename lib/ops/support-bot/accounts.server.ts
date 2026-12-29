@@ -3,6 +3,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createHecomAdminClient } from "@/lib/hecom/supabase.server";
 import { getHecomCliente } from "@/lib/hecom/clientes.server";
 import { resolveOrganizationIdForHecomCliente } from "@/lib/hecom/resolve-cliente-organization.server";
+import {
+  detectClienteTikTokUsers,
+  listFreeTikTokAccounts,
+  staffGiveFreeTikTokAccounts,
+} from "@/lib/hecom/staff-create-tiktok-accounts.server";
 import { linkTikTokCuentaToHecomCliente } from "@/lib/hecom/link-tiktok-cuenta.server";
 import { HECOM_BM_BUCKET_TO_BC, resolveBmBucketFromBcId } from "@/lib/hecom/bm-bucket.shared";
 import {
@@ -359,6 +364,78 @@ export async function linkAccount(input: {
     }
   }
   return [];
+}
+
+export type FreeAccount = { advertiserId: string; name: string; bmBucket: string };
+
+/** Cuentas libres de todos los BM. Un BM que no responde se informa aparte, no tumba al resto. */
+export async function listFreeAccounts(): Promise<{ accounts: FreeAccount[]; failed: string[] }> {
+  const buckets = ["300", "200", "30", "10"];
+  const lists = await Promise.allSettled(buckets.map((bm) => listFreeTikTokAccounts(bm)));
+  const accounts: FreeAccount[] = [];
+  const failed: string[] = [];
+  lists.forEach((list, i) => {
+    if (list.status === "rejected") failed.push(buckets[i]);
+    else accounts.push(...list.value.map((a) => ({ ...a, bmBucket: buckets[i] })));
+  });
+  return { accounts, failed };
+}
+
+/** ¿Está en «Cuentas libres»? Si TikTok no responde se frena: entregarla a ciegas la dejaría a medias. */
+export async function isFreeAccount(advertiserId: string, bmBucket: string): Promise<boolean> {
+  try {
+    return (await listFreeTikTokAccounts(bmBucket)).some((a) => a.advertiserId === advertiserId);
+  } catch {
+    throw new BotError("TikTok no respondió la lista de cuentas libres. Inténtalo en unos minutos.", 503);
+  }
+}
+
+/** Usuarios de TikTok del cliente, los mismos que «Cuentas libres» marca solos. */
+export async function suggestedTikTokUsers(clienteId: string): Promise<Array<{ userId: string; userName: string }>> {
+  try {
+    return (await detectClienteTikTokUsers(clienteId))
+      .filter((u) => u.suggested)
+      .map(({ userId, userName }) => ({ userId, userName }));
+  } catch (error) {
+    console.warn("[support-bot] usuarios de TikTok no disponibles", error);
+    return [];
+  }
+}
+
+/** Entrega una cuenta libre con el mismo proceso de la sección «Cuentas libres». */
+export async function giveFreeAccount(input: {
+  cliente: BotCliente;
+  advertiserId: string;
+  bmBucket: string;
+  accessUserIds: string[];
+  actorId: string;
+}): Promise<{ name: string; linked: boolean; notes: string[] }> {
+  const { created, error, invites } = await staffGiveFreeTikTokAccounts({
+    hecomClienteId: input.cliente.id,
+    bmBucket: input.bmBucket,
+    count: 1,
+    advertiserIds: [input.advertiserId],
+    accessUserIds: input.accessUserIds,
+    actorUserId: input.actorId,
+  });
+  const given = created[0];
+  if (error || !given) throw new Error(error ?? "TikTok no entregó la cuenta.");
+  const notes: string[] = [];
+  if (!given.inPanel) {
+    notes.push(
+      input.cliente.organizationId
+        ? "Todavía no aparece en su panel: puede tardar unos minutos."
+        : "El cliente todavía no tiene usuario en el panel. La verá cuando entre por primera vez.",
+    );
+  }
+  if (given.access.some((a) => !a.ok)) notes.push("TikTok no dio el acceso a todos sus usuarios. Revísalo en «Cuentas libres».");
+  for (const invite of invites ?? []) {
+    notes.push(invite.ok ? `Acceso en TikTok para ${invite.email}: ${invite.message}` : `No se pudo invitar a ${invite.email} a TikTok: ${invite.message}`);
+  }
+  if (!given.access.length && !invites?.length) notes.push("Nadie recibió acceso en TikTok: hay que darlo aparte.");
+  if (given.renameManual || given.renameRequested === false) notes.push("TikTok no aceptó el nombre nuevo: hay que cambiarlo a mano.");
+  else if (given.renameRequested) notes.push("El nombre nuevo puede tardar unos minutos en verse en TikTok.");
+  return { name: given.advertiserName, linked: given.hecomLinked, notes };
 }
 
 export async function unlinkAccount(input: {

@@ -5,6 +5,7 @@ import { reclaimSuspendedOnRequest } from "@/lib/payments/auto-reclaim-banned.se
 import { reclaimFromAdAccountWithTikTok } from "@/lib/payments/reclaim-with-tiktok.server";
 import {
   ensureAdAccountRow,
+  giveFreeAccount,
   linkAccount,
   loadBotCliente,
   renameAccount,
@@ -21,7 +22,8 @@ import { BotError, minTopUpCents, type BotInput, type BotResult } from "@/lib/op
 export type BotPayload = {
   input: BotInput;
   voucher?: VoucherPayload;
-  link?: { bmBucket: string; name: string };
+  /** `free`: sale de «Cuentas libres» y se entrega con ese proceso. */
+  link?: { bmBucket: string; name: string; free?: { accessUserIds: string[] } };
 };
 
 export type BotActor = {
@@ -109,6 +111,22 @@ export async function executeBotAction(action: {
 
   if (input.kind === "vincular") {
     if (!link) throw new BotError("Faltan los datos de la cuenta. Empieza de nuevo.");
+    if (link.free) {
+      const given = await giveFreeAccount({
+        cliente,
+        advertiserId: input.toAdvertiserId!,
+        bmBucket: link.bmBucket,
+        accessUserIds: link.free.accessUserIds,
+        actorId: action.requestedBy.id,
+      });
+      if (!given.linked) {
+        throw new BotPartialError(`«${link.name}» no quedó a nombre de ${cliente.name} en Hecom. Revísala en «Cuentas libres» antes de repetir.`, given.notes);
+      }
+      return {
+        amountCents: null,
+        result: { message: `Listo: «${given.name}» ahora es de ${cliente.name}.`, steps, notes: given.notes },
+      };
+    }
     const linkNotes = await linkAccount({
       cliente,
       advertiserId: input.toAdvertiserId!,

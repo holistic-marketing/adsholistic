@@ -35,7 +35,7 @@ export const BOT_ACTIONS: Record<BotKind, { title: string; hint: string }> = {
   recuperar: { title: "Recuperar saldo", hint: "De una cuenta baneada o parada a su cartera." },
   entre_clientes: { title: "Pasar saldo a otro cliente", hint: "Quitarle a uno y dárselo a otro." },
   renombrar: { title: "Cambiar nombre", hint: "El nombre de una cuenta ads." },
-  vincular: { title: "Vincular cuenta", hint: "Darle una cuenta ads a un cliente." },
+  vincular: { title: "Vincular cuenta", hint: "Darle una cuenta libre, u otra por su ID, a un cliente." },
   desvincular: { title: "Desvincular cuenta", hint: "Quitarle una cuenta ads a un cliente." },
 };
 
@@ -56,7 +56,7 @@ export function belowTikTokMinimum(amountCents: number, bmBucket: string | null)
 export const BOT_ABSOLUTE_MAX_CENTS = 20_000_00;
 
 export const BLOCKED_MESSAGE =
-  "Eso no lo puedo hacer. Solo hago recargas por chat, asignar, transferir y recuperar saldo, pasar saldo entre clientes, y cambiar el nombre, vincular o desvincular cuentas ads.";
+  "Eso no lo puedo hacer. Solo hago recargas por chat, asignar, transferir y recuperar saldo, pasar saldo entre clientes, dar una cuenta ads libre, y cambiar el nombre, vincular o desvincular cuentas ads.";
 
 export type BotInput = {
   kind: BotKind;
@@ -252,7 +252,16 @@ export type BotDraft = {
   monto: string | null;
   moneda: "USD" | "PEN" | null;
   nombreNuevo: string | null;
+  /** Pidió "una cuenta libre", sin decir cuál. */
+  cuentaLibre: boolean;
+  /** BM que nombró, si lo dijo. */
+  bm: string | null;
 };
+
+function bmBucket(value: unknown): string | null {
+  const bm = String(value ?? "").replace(/\D/g, "");
+  return ["10", "30", "200", "300"].includes(bm) ? bm : null;
+}
 
 /** Lo que entendió la IA solo sirve para llenar el formulario; aquí se recorta a la lista. */
 export function sanitizeDraft(raw: unknown): BotDraft | null {
@@ -260,15 +269,21 @@ export function sanitizeDraft(raw: unknown): BotDraft | null {
   const r = raw as Record<string, unknown>;
   if (!isBotKind(r.accion)) return null;
   const cents = parseAmountCents(r.monto);
+  const said = (value: unknown, max: number) => (value === "null" ? null : text(value, max));
+  const receiver = said(r.cliente_destino, 80);
+  const links = r.accion === "vincular";
   return {
     kind: r.accion,
-    cliente: text(r.cliente, 80),
-    cuenta: text(r.cuenta, 100),
-    clienteDestino: text(r.cliente_destino, 80),
-    cuentaDestino: text(r.cuenta_destino, 100),
+    // Con un solo cliente, a veces la IA lo pone como "destino".
+    cliente: said(r.cliente, 80) ?? (r.accion === "entre_clientes" ? null : receiver),
+    cuenta: said(r.cuenta, 100),
+    clienteDestino: r.accion === "entre_clientes" ? receiver : null,
+    cuentaDestino: said(r.cuenta_destino, 100),
     monto: cents ? (cents / 100).toFixed(2).replace(/\.00$/, "") : null,
     moneda: r.moneda === "PEN" || r.moneda === "USD" ? r.moneda : null,
-    nombreNuevo: text(r.nombre_nuevo, 100),
+    nombreNuevo: said(r.nombre_nuevo, 100),
+    cuentaLibre: links && r.cuenta_libre === true,
+    bm: links ? bmBucket(r.bm) : null,
   };
 }
 
@@ -277,7 +292,7 @@ export function draftFromKeywords(message: string): BotDraft | null {
   const m = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const rules: Array<[RegExp, BotKind]> = [
     [/\b(desvincul|desconect|desenlaz)/, "desvincular"],
-    [/\b(vincul|enlaz)/, "vincular"],
+    [/\b(vincul|enlaz)|^(?!.*(saldo|usd|dolar|soles|\$|crea)).*\b(da|dame|dale|denle|asign\w*|pasa\w*|entreg\w*|necesit\w*|quier\w*)\b.*cuentas? (ads )?libres?\b/, "vincular"],
     [/\b(renombr|cambi\w* (el |de )?nombre|nombre nuevo)/, "renombrar"],
     [/\b(otro cliente|otra persona|quit\w* .*(saldo|usd|dolares).* (y )?(asign|da|pas))/, "entre_clientes"],
     [/\b(recuper|(devolv|devuelv)\w* .*(cartera|tarjeta)|banea)/, "recuperar"],
@@ -289,13 +304,15 @@ export function draftFromKeywords(message: string): BotDraft | null {
   if (!kind) return null;
   return {
     kind,
-    cliente: null,
+    cliente: /[^\s,;:<>()]+@[^\s,;:<>()]+\.[a-z]{2,}/i.exec(message)?.[0] ?? null,
     cuenta: null,
     clienteDestino: null,
     cuentaDestino: null,
     monto: null,
     moneda: null,
     nombreNuevo: null,
+    cuentaLibre: kind === "vincular" && /\blibres?\b/.test(m),
+    bm: bmBucket(/\bbm ?(\d{2,3})\b/.exec(m)?.[1]),
   };
 }
 
