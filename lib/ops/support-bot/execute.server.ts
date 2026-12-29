@@ -14,7 +14,7 @@ import {
 } from "@/lib/ops/support-bot/accounts.server";
 import { creditVoucher, type VoucherPayload } from "@/lib/ops/support-bot/voucher.server";
 import { assertAccountCanBeUnlinked, assertCanReceive, assertCanSend } from "@/lib/ops/support-bot/prepare.server";
-import { BotError, type BotInput, type BotResult } from "@/lib/ops/support-bot/policy";
+import { BotError, minTopUpCents, type BotInput, type BotResult } from "@/lib/ops/support-bot/policy";
 
 /** Ejecución de una acción ya confirmada. Se llama una sola vez por acción. */
 
@@ -179,6 +179,8 @@ export async function executeBotAction(action: {
         amountCents: input.amountCents ?? undefined,
         requestedBy: action.requestedBy.id,
         idempotencyKey: `${key}:reclaim`,
+        // Si TikTok suelta menos de lo que el destino acepta, no se saca nada.
+        minAmountCents: destination ? minTopUpCents(destination.bmBucket) : undefined,
       });
     } catch (error) {
       // Cuenta suspendida: mismo adelanto desde la BM, con los topes de gerencia, que usa

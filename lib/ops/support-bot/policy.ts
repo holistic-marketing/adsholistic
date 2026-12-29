@@ -1,3 +1,5 @@
+import { TIKTOK_MIN_TOPUP_CENTS } from "@/lib/payments/tiktok-min-topup";
+
 /**
  * Reglas del bot de soporte. Sin acceso a datos: se prueba solo y lo comparten
  * servidor y pantalla. La lista es cerrada: lo que no está aquí, no se hace.
@@ -39,13 +41,15 @@ export const BOT_ACTIONS: Record<BotKind, { title: string; hint: string }> = {
 
 /** Tope por operación sin aprobación. */
 export const BOT_MAX_CENTS = 500_00;
-/** TikTok rechaza cargas menores en los BM que mueven efectivo (200 y 300). */
-export const TIKTOK_MIN_CASH_CENTS = 10_00;
+/** Mínimo para cargar una cuenta: solo en los BM que mueven efectivo; 10 y 30 no tienen. */
+export function minTopUpCents(bmBucket: string | null): number {
+  return bmBucket === "10" || bmBucket === "30" ? 0 : TIKTOK_MIN_TOPUP_CENTS;
+}
 
-/** Aviso si ese monto no puede entrar a la cuenta; nulo si puede. BM 10 y 30 no tienen este mínimo. */
+/** Aviso si ese monto no puede entrar a la cuenta; nulo si puede. */
 export function belowTikTokMinimum(amountCents: number, bmBucket: string | null): string | null {
-  if (bmBucket === "10" || bmBucket === "30" || amountCents >= TIKTOK_MIN_CASH_CENTS) return null;
-  return `TikTok no acepta cargar menos de USD ${TIKTOK_MIN_CASH_CENTS / 100} en esa cuenta y serían USD ${(amountCents / 100).toFixed(2)}. Sube el monto o déjalo en la cartera.`;
+  if (amountCents >= minTopUpCents(bmBucket)) return null;
+  return `TikTok no acepta cargar menos de USD ${TIKTOK_MIN_TOPUP_CENTS / 100} en esa cuenta y serían USD ${(amountCents / 100).toFixed(2)}. Sube el monto o déjalo en la cartera.`;
 }
 
 /** Techo absoluto: por encima es casi seguro un error de tecleo. */

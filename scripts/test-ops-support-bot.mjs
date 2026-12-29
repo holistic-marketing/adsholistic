@@ -23,7 +23,7 @@ function load(path, mocks = {}) {
   return mod.exports;
 }
 const plain = (v) => JSON.parse(JSON.stringify(v));
-const policy = load("lib/ops/support-bot/policy.ts");
+const policy = load("lib/ops/support-bot/policy.ts", { "@/lib/payments/tiktok-min-topup": load("lib/payments/tiktok-min-topup.ts") });
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 const ADV1 = "7000000000000000001";
@@ -251,6 +251,13 @@ test("menos de USD 10 a una cuenta de BM 200 o 300 se frena antes de mover nada"
   // A la cartera y de vuelta de la cuenta sí se puede con montos chicos.
   await world().prep({ kind: "recuperar", clienteId: A, fromAdvertiserId: ADV1, amount: "1" });
   await world().prep({ ...between, toAdvertiserId: undefined, amount: "1" });
+});
+
+test("al retirar para otra cuenta pide el mínimo del destino; a la cartera no", async () => {
+  const min = async (over, raw) => { const w = world(over); await w.run(raw); return w.calls[0][1].minAmountCents; };
+  assert.equal(await min({}, transfer), 1000);
+  assert.equal(await min({ to: { bmBucket: "30" } }, transfer), 0);
+  assert.equal(await min({}, { kind: "recuperar", clienteId: A, fromAdvertiserId: ADV1, amount: "5" }), undefined);
 });
 
 test("el error de un retiro no ofrece opciones que el bot no tiene", async () => {
