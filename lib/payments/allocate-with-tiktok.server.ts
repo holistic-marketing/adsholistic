@@ -608,6 +608,31 @@ export async function allocateWithOptionalTikTokFunding(
       }
     }
 
+    if (tiktokFundingSource === "grant") {
+      // Registro para saber qué clientes/BM aprovecharon créditos gratis de TikTok.
+      await createAdminClient()
+        .from("audit_logs")
+        .insert({
+          organization_id: input.organizationId,
+          actor_user_id: null,
+          action: "ad_account.funded_with_grant",
+          entity_type: "ad_account",
+          entity_id: input.adAccountId,
+          metadata: {
+            amount_usd: cashAmount,
+            bc_id: bcId,
+            bm_bucket: bmBucket,
+            advertiser_id: advertiserId,
+            tiktok_request_id: tiktokRequestId,
+            journal_id: journalId,
+          },
+        })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    }
+
     console.info("[payments/allocate] tiktok_funded_after_ledger", {
       journalId,
       advertiserId,

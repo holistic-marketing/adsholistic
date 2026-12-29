@@ -345,15 +345,29 @@ async function resolveBcPaymentPortfolioId(input: {
   return ids[0]!;
 }
 
+/** Mínimo por transferencia de crédito (TikTok: TRANSFER_AMOUNT_BELOW_MIN_LIMIT). */
+const BC_GRANT_MIN_TRANSFER_USD = 10;
+
 function resolveBcFundingSource(
   detail: BcBalanceDetail,
   amount: number,
+  preferGrant: boolean,
 ): ResolvedBcFunding {
   const cashAvailable =
     detail.validCashBalance ?? detail.cashBalance ?? 0;
   const grantAvailable =
     detail.validGrantBalance ?? detail.grantBalance ?? 0;
 
+  // Créditos gratis de TikTok primero (ahorran cash del BM). TikTok exige
+  // mínimo US$10 por transferencia de crédito y se mueven con
+  // amount_info.credit_amount. Si no alcanza o es menor al mínimo, va cash.
+  if (
+    preferGrant &&
+    amount >= BC_GRANT_MIN_TRANSFER_USD &&
+    grantAvailable + 1e-9 >= amount
+  ) {
+    return { source: "grant", available: grantAvailable };
+  }
   if (cashAvailable + 1e-9 >= amount) {
     return { source: "cash", available: cashAvailable };
   }
@@ -385,7 +399,10 @@ function buildTransferBody(input: {
     body.payment_portfolio_id = portfolioId;
   }
   if (input.fundingSource === "grant") {
-    body.grant_amount = amount;
+    // Verificado con TikTok (2026-12-29): los créditos se mueven con
+    // amount_info.credit_amount a nivel ADVERTISER; grant_amount suelto da 40002.
+    body.transfer_level = "ADVERTISER";
+    body.amount_info = { credit_amount: amount };
   } else {
     body.cash_amount = amount;
   }
@@ -446,7 +463,12 @@ export async function transferBcFundsToAdvertiser(
       paymentPortfolioId,
     });
     const funding = balanceDetail
-      ? resolveBcFundingSource(balanceDetail, cashAmount)
+      ? resolveBcFundingSource(
+          balanceDetail,
+          cashAmount,
+          transferType === "RECHARGE" &&
+            process.env.TIKTOK_BC_PREFER_GRANT !== "0",
+        )
       : { source: "cash" as const, available: Infinity };
 
     if (funding.source === "blocked") {
@@ -482,7 +504,7 @@ export async function transferBcFundsToAdvertiser(
     fundingAvailable = funding.available;
   }
 
-  const body = buildTransferBody({
+  let body = buildTransferBody({
     bcId,
     advertiserId,
     transferType,
@@ -507,19 +529,48 @@ export async function transferBcFundsToAdvertiser(
     defaultBcIdSet: Boolean(serverEnv.tiktokDefaultBcId.trim()),
   });
 
-  const response = await fetch(apiUrl("/bc/transfer/"), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Access-Token": accessToken,
-    },
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
-
-  const json = (await response.json()) as TikTokApiResponse<Record<string, unknown>> & {
-    log_id?: string;
+  const postTransfer = async () => {
+    const res = await fetch(apiUrl("/bc/transfer/"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Token": accessToken,
+      },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+    const parsed = (await res.json()) as TikTokApiResponse<Record<string, unknown>> & {
+      log_id?: string;
+    };
+    return { res, parsed };
   };
+
+  let { res: response, parsed: json } = await postTransfer();
+
+  // Si el crédito falla (ej. 40002) no se movió nada: reintenta con cash del BM.
+  if (
+    fundingSource === "grant" &&
+    (!response.ok || (json.code !== undefined && json.code !== 0))
+  ) {
+    console.warn("[tiktok-bc] grant_transfer_failed_fallback_cash", {
+      bcId,
+      advertiserId,
+      cashAmount,
+      code: json.code ?? null,
+      message: json.message ?? null,
+    });
+    fundingSource = "cash";
+    body = buildTransferBody({
+      bcId,
+      advertiserId,
+      transferType,
+      amount: cashAmount,
+      fundingSource,
+      requestId: `${input.requestId.trim()}:cash`,
+      paymentPortfolioId,
+    });
+    ({ res: response, parsed: json } = await postTransfer());
+  }
 
   if (!response.ok || (json.code !== undefined && json.code !== 0)) {
     const detail = json.message ?? `HTTP ${response.status}`;
