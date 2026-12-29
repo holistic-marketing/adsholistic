@@ -46,7 +46,13 @@ const LEDGER_TYPES_BY_TAB: Record<Exclude<PaymentTabKey, "assignment">, string[]
     "ad_account_budget_reserved",
     "ad_account_budget_released",
   ],
-  "wallet-tx": ["deposit_confirmed", "legacy_wallet_available_opening", "historical_balance_settlement"],
+  "wallet-tx": [
+    "deposit_confirmed",
+    "legacy_wallet_available_opening",
+    "historical_balance_settlement",
+    "client_transfer_out",
+    "client_transfer_in",
+  ],
   refunds: ["ad_account_refund_to_wallet", "journal_reversal"],
 };
 
@@ -690,6 +696,10 @@ function mapJournalTypeLabel(journalType: string): string {
       return "Presupuesto liberado";
     case "ad_account_refund_to_wallet":
       return "Reembolso a cartera";
+    case "client_transfer_out":
+      return "Saldo retirado por soporte";
+    case "client_transfer_in":
+      return "Saldo agregado por soporte";
     case "journal_reversal":
       return "Reversa contable";
     default:
