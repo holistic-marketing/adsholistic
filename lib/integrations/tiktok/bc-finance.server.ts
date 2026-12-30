@@ -357,7 +357,7 @@ function resolveBcFundingSource(
 
   // Créditos gratis de TikTok primero (ahorran cash del BM). TikTok exige
   // mínimo US$10 por transferencia de crédito y se mueven con
-  // amount_info.credit_amount. Si no alcanza o es menor al mínimo, va cash.
+  // amount_info.grant_amount. Si no alcanza o es menor al mínimo, va cash.
   if (
     preferGrant &&
     amount >= BC_GRANT_MIN_TRANSFER_USD &&
@@ -396,10 +396,12 @@ function buildTransferBody(input: {
     body.payment_portfolio_id = portfolioId;
   }
   if (input.fundingSource === "grant") {
-    // Verificado con TikTok (2026-12-29): los créditos se mueven con
-    // amount_info.credit_amount a nivel ADVERTISER; grant_amount suelto da 40002.
+    // Verificado (2026-12-30): los créditos gratis se mueven con
+    // amount_info.grant_amount a nivel ADVERTISER y bajan el grant_balance de la
+    // portafolio. Mínimo US$10 (con menos TikTok responde 40002 engañoso
+    // "Insufficient transferable balance"). credit_amount entrega cash: no usar.
     body.transfer_level = "ADVERTISER";
-    body.amount_info = { credit_amount: amount };
+    body.amount_info = { grant_amount: amount };
   } else {
     body.cash_amount = amount;
   }
@@ -464,9 +466,7 @@ export async function transferBcFundsToAdvertiser(
           balanceDetail,
           cashAmount,
           transferType === "RECHARGE" &&
-            // Apagado por defecto: verificado (2026-12-29) que credit_amount
-            // entrega CASH a la cuenta y no consume los créditos gratis de la BM.
-            process.env.TIKTOK_BC_PREFER_GRANT === "1",
+            process.env.TIKTOK_BC_PREFER_GRANT !== "0",
         )
       : { source: "cash" as const, available: Infinity };
 
