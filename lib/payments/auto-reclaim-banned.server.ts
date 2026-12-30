@@ -6,7 +6,7 @@ import { draftBanNotice } from "@/lib/payments/ban-notice-ai.server";
 import { isSuspendedRefundError } from "@/lib/integrations/tiktok/suspended-refund";
 import { getAdvertiserBudgetSnapshot, transferBcFundsToAdvertiser } from "@/lib/integrations/tiktok/bc-finance.server";
 import { resolveFundingBcForAdvertiser } from "@/lib/payments/resolve-funding-bc.server";
-import { getAdAccountLedgerBalance } from "@/lib/ledger/ledger.server";
+import { getAdAccountLedgerBalance, reverseLedgerJournal } from "@/lib/ledger/ledger.server";
 import { usdCentsToTikTokCashAmount } from "@/lib/payments/tiktok-transfer-amount";
 import { isRecord } from "@/lib/records";
 
@@ -445,16 +445,36 @@ async function settleReactivated(result: AutoReclaimRunResult): Promise<void> {
         });
         clawed = claw;
       }
+      // Lo adelantado que NO volvió como cash a la BM es crédito gratis de TikTok
+      // (no se puede sacar de la cuenta). Al reactivarse el crédito vuelve a ser
+      // gastable: se revierte el adelanto en la cartera para no duplicar el saldo.
+      const stillPending = pending - clawed;
+      let creditReversedCents = 0;
+      if (
+        stillPending >= MIN_RECLAIM_CENTS &&
+        clawed === 0 &&
+        (state.clawed_back_cents ?? 0) === 0 &&
+        state.advance_journal_id &&
+        stillPending === (state.advanced_cents ?? 0)
+      ) {
+        await reverseLedgerJournal({
+          journalId: state.advance_journal_id,
+          reason: "Cuenta reactivada: el adelanto era crédito de TikTok, no se puede devolver a la BM",
+          idempotencyKey: `ban-credit-reverse:${account.id}:${state.advanced_at ?? "x"}`,
+        });
+        creditReversedCents = stillPending;
+      }
       await saveState(account, {
         ...state,
         status: "settled",
         attempts: 0,
         last_attempt_at: attemptAt,
         last_error: null,
-        clawed_back_cents: (state.clawed_back_cents ?? 0) + clawed,
+        clawed_back_cents: (state.clawed_back_cents ?? 0) + clawed + creditReversedCents,
       });
       await audit(account, "ad_account.auto_reclaim.clawback", {
         cents: clawed,
+        credit_reversed_cents: creditReversedCents,
         advanced_cents: state.advanced_cents ?? 0,
         tiktok_cash_cents: cash,
       });
