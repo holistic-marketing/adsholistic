@@ -118,7 +118,7 @@ export async function loadBotCliente(clienteId: string): Promise<BotCliente> {
 /** La cuenta tiene que ser del cliente elegido; nunca se confía en el ID que manda la pantalla. */
 export function requireAccount(cliente: BotCliente, advertiserId: string): BotAccount {
   const account = cliente.accounts.find((a) => a.advertiserId === advertiserId);
-  if (!account) throw new BotError(`Esa cuenta no es de ${cliente.name}.`, 403);
+  if (!account) throw new BotError(`Esa cuenta no está en la lista de cuentas de ${cliente.name} en Hecom.`, 403);
   return account;
 }
 
@@ -204,6 +204,112 @@ export async function findAccountOwner(
   return row ? { clienteId: String(row.id), name: String(row.name) } : null;
 }
 
+export type FoundAccount = {
+  advertiserId: string;
+  name: string;
+  bmBucket: string | null;
+  /** Dueño en Hecom; nulo si la cuenta está suelta. */
+  clienteId: string | null;
+  clienteName: string | null;
+  /** Está en uno de nuestros BM (o ya tiene cliente). */
+  ours: boolean;
+};
+
+async function clienteNames(ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const { data, error } = await createHecomAdminClient().from("clientes").select("id,name").in("id", ids);
+  if (error) throw new BotError("No pude leer los clientes en Hecom. Inténtalo de nuevo.", 502);
+  return new Map((data ?? []).map((c) => [String(c.id), String(c.name ?? "").trim()]));
+}
+
+/** De quién es cada cuenta, por su ID. Las sueltas se buscan en nuestros BM. */
+export async function findAccountsByIds(ids: string[]): Promise<FoundAccount[]> {
+  const hecom = createHecomAdminClient();
+  const [links, primary] = await Promise.all([
+    hecom.from("cliente_tiktok_cuentas").select("client_id,advertiser_id,advertiser_name,bm_bucket").in("advertiser_id", ids),
+    hecom.from("clientes").select("id,name,tiktok_advertiser_id,tiktok_advertiser_name").in("tiktok_advertiser_id", ids),
+  ]);
+  if (links.error || primary.error) throw new BotError("No pude revisar de quién es esa cuenta. Inténtalo de nuevo.", 502);
+  const names = await clienteNames([...new Set((links.data ?? []).map((l) => String(l.client_id)))]);
+  return Promise.all(
+    ids.map(async (advertiserId): Promise<FoundAccount> => {
+      const link = links.data?.find((l) => String(l.advertiser_id) === advertiserId);
+      if (link) {
+        const clienteId = String(link.client_id);
+        return {
+          advertiserId,
+          name: String(link.advertiser_name ?? "").trim() || `Cuenta ${advertiserId}`,
+          bmBucket: link.bm_bucket ? String(link.bm_bucket) : null,
+          clienteId,
+          clienteName: names.get(clienteId) || "otro cliente",
+          ours: true,
+        };
+      }
+      const main = primary.data?.find((c) => String(c.tiktok_advertiser_id) === advertiserId);
+      if (main) {
+        return {
+          advertiserId,
+          name: String(main.tiktok_advertiser_name ?? "").trim() || `Cuenta ${advertiserId}`,
+          bmBucket: null,
+          clienteId: String(main.id),
+          clienteName: String(main.name ?? "").trim() || "otro cliente",
+          ours: true,
+        };
+      }
+      const { probeAgencyBcForAdvertiser } = await import("@/lib/payments/resolve-funding-bc.server");
+      const bc = await probeAgencyBcForAdvertiser({ advertiserId });
+      const info = bc ? await readAdvertiserInfo(advertiserId) : null;
+      return {
+        advertiserId,
+        name: info?.name || `Cuenta ${advertiserId}`,
+        bmBucket: bc?.bmBucket ?? bucketFromBc(bc?.bcId),
+        clienteId: null,
+        clienteName: null,
+        ours: Boolean(bc),
+      };
+    }),
+  );
+}
+
+/** Cuentas con cliente cuyo nombre (o parte del ID) coincide. */
+export async function searchAccounts(query: string): Promise<FoundAccount[]> {
+  const digits = /^\d{5,}$/.test(query);
+  // % y _ son comodines en ilike: aquí son texto.
+  const pattern = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const { data, error } = await createHecomAdminClient()
+    .from("cliente_tiktok_cuentas")
+    .select("client_id,advertiser_id,advertiser_name,bm_bucket")
+    .ilike(digits ? "advertiser_id" : "advertiser_name", pattern)
+    .limit(8);
+  if (error) throw new BotError("No pude buscar la cuenta. Inténtalo de nuevo.", 502);
+  const names = await clienteNames([...new Set((data ?? []).map((l) => String(l.client_id)))]);
+  return (data ?? []).map((l) => ({
+    advertiserId: String(l.advertiser_id),
+    name: String(l.advertiser_name ?? "").trim() || `Cuenta ${l.advertiser_id}`,
+    bmBucket: l.bm_bucket ? String(l.bm_bucket) : null,
+    clienteId: String(l.client_id),
+    clienteName: names.get(String(l.client_id)) || "otro cliente",
+    ours: true,
+  }));
+}
+
+/** Correo con el que alguien entra al panel, cuando no es el que tiene en Hecom. */
+export async function findClientesByPanelEmail(
+  email: string,
+): Promise<{ panelUser: boolean; clientes: Array<{ id: string; name: string }> }> {
+  const admin = createAdminClient();
+  const { data: users, error } = await admin.from("profiles").select("id").eq("email", email.toLowerCase()).limit(5);
+  if (error) throw new BotError("No pude buscar ese correo. Inténtalo de nuevo.", 502);
+  if (!users?.length) return { panelUser: false, clientes: [] };
+  const { data: links, error: linkError } = await admin
+    .from("hecom_cliente_user_links")
+    .select("hecom_cliente_id")
+    .in("user_id", users.map((u) => String(u.id)));
+  if (linkError) throw new BotError("No pude buscar ese correo. Inténtalo de nuevo.", 502);
+  const names = await clienteNames([...new Set((links ?? []).map((l) => String(l.hecom_cliente_id)))]);
+  return { panelUser: true, clientes: [...names].map(([id, name]) => ({ id, name })) };
+}
+
 /** Fila de la cuenta en la organización del cliente; la crea si aún no existe. */
 export async function ensureAdAccountRow(input: {
   organizationId: string;
@@ -257,6 +363,38 @@ async function patchAdAccount(id: string, patch: Record<string, unknown>) {
   if (error) throw new Error(error.message);
 }
 
+async function renamePanelRows(advertiserId: string, newName: string) {
+  for (const row of await adAccountRows(advertiserId)) {
+    await patchAdAccount(row.id, {
+      name: newName,
+      external_account_name: newName,
+      metadata: {
+        ...(isRecord(row.metadata) ? row.metadata : {}),
+        display_name_locked: true,
+        display_name_source: "hecom",
+      },
+    });
+  }
+}
+
+/** Cuenta sin cliente: el nombre solo vive en TikTok, así que si TikTok no acepta es un fallo. */
+export async function renameLooseAccount(advertiserId: string, newName: string): Promise<string[]> {
+  const { token } = await resolveTikTokFinanceAccessToken();
+  try {
+    await tiktokRequest({
+      path: "/advertiser/update/",
+      accessToken: token,
+      method: "POST",
+      body: { advertiser_id: advertiserId, name: newName },
+    });
+  } catch (error) {
+    console.error("[support-bot] rename de cuenta suelta falló", error);
+    throw new Error("TikTok no aceptó el cambio de nombre. Hay que cambiarlo a mano en Ads Manager.");
+  }
+  await renamePanelRows(advertiserId, newName);
+  return ["TikTok puede tardar varios minutos en mostrarlo y a veces no lo aplica. Revísalo más tarde en Ads Manager."];
+}
+
 export async function renameAccount(input: {
   cliente: BotCliente;
   advertiserId: string;
@@ -279,17 +417,7 @@ export async function renameAccount(input: {
     .eq("tiktok_advertiser_id", input.advertiserId);
   if (primaryError) notes.push("La ficha de Hecom sigue con el nombre anterior como cuenta principal.");
 
-  for (const row of await adAccountRows(input.advertiserId)) {
-    await patchAdAccount(row.id, {
-      name: input.newName,
-      external_account_name: input.newName,
-      metadata: {
-        ...(isRecord(row.metadata) ? row.metadata : {}),
-        display_name_locked: true,
-        display_name_source: "hecom",
-      },
-    });
-  }
+  await renamePanelRows(input.advertiserId, input.newName);
 
   // TikTok solo acepta el cambio en cuentas activas y tarda en mostrarlo.
   if (info && !info.enabled) {

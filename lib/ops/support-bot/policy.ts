@@ -127,7 +127,8 @@ export function parseBotInput(raw: Record<string, unknown>): BotInput {
     newName: null,
     reason: text(raw.reason, 300),
   };
-  if (!input.clienteId) throw new BotError("Elige el cliente.");
+  // Una cuenta suelta no tiene cliente: el servidor busca al dueño por el ID.
+  if (!input.clienteId && kind !== "renombrar") throw new BotError("Elige el cliente.");
 
   const movesMoney = ["asignar", "recargar", "transferir", "recuperar", "entre_clientes"].includes(kind);
   if (movesMoney) {
@@ -256,7 +257,26 @@ export type BotDraft = {
   cuentaLibre: boolean;
   /** BM que nombró, si lo dijo. */
   bm: string | null;
+  motivo: string | null;
+  /** Recuperar sin decir cuánto: todo el saldo. */
+  todo: boolean;
+  /** Todos los ID de cuentas del mensaje, en orden. */
+  cuentas: string[];
 };
+
+/** Acciones que aceptan varias cuentas en un solo pedido. */
+export const BATCH_KINDS: readonly BotKind[] = ["vincular", "desvincular", "recuperar"];
+export const BATCH_MAX = 10;
+
+/** ID de cuentas ads dentro de un texto. Un celular o un número de operación son más cortos. */
+export function accountIds(value: string): string[] {
+  return [...new Set(value.match(/(?<!\d)\d{15,25}(?!\d)/g) ?? [])];
+}
+
+export function emailsIn(value: string): string[] {
+  const found = value.match(/[^\s,;:<>()"'«»]+@[^\s,;:<>()"'«»]+\.[a-z]{2,}/gi) ?? [];
+  return [...new Set(found.map((e) => e.toLowerCase()))];
+}
 
 function bmBucket(value: unknown): string | null {
   const bm = String(value ?? "").replace(/\D/g, "");
@@ -284,27 +304,143 @@ export function sanitizeDraft(raw: unknown): BotDraft | null {
     nombreNuevo: said(r.nombre_nuevo, 100),
     cuentaLibre: links && r.cuenta_libre === true,
     bm: links ? bmBucket(r.bm) : null,
+    motivo: said(r.motivo, 300),
+    todo: false,
+    cuentas: [],
+  };
+}
+
+const plain = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Monto dicho en el mensaje, ya sin ID, correos ni BM. Solo si hay uno claro. */
+function amountIn(rest: string): { cents: number; currency: "USD" | "PEN" | null } | null {
+  const unit = /(us\$|\$|\busd|\bs\s*\/\.?)\s*(\d[\d.,]*)|(\d[\d.,]*)\s*(usd\b|dolar(?:es)?\b|sol(?:es)?\b|\$|s\/)/g;
+  const found = [...rest.matchAll(unit)].map((m) => ({ raw: m[2] ?? m[3], unit: m[1] ?? m[4] }));
+  if (found.length > 1) return null;
+  const said = found[0] ?? {
+    // "asigna 50 a…": el número va pegado al verbo. "Tienda 3" no es un monto.
+    raw: /\b(?:asign|pon|pas|transf|recuper|devuelv|quit|carg|recarg|sum|agreg|sac|muev|abon)\w*\s+(\d[\d.,]*)(?=\s|$)/.exec(rest)?.[1],
+    unit: null,
+  };
+  const cents = parseAmountCents(said.raw?.replace(/[.,]+$/, ""));
+  if (!cents) return null;
+  return { cents, currency: !said.unit ? null : /^s/.test(said.unit) ? "PEN" : "USD" };
+}
+
+/**
+ * Los ID, correos y montos se copian del mensaje, no de la IA: ella puede cambiar un
+ * dígito u omitirlos. Lo que la IA diga y no esté escrito se descarta.
+ */
+export function completeDraft(draft: BotDraft, message: string): BotDraft {
+  const { kind } = draft;
+  const ids = accountIds(message);
+  const emails = emailsIn(message);
+  const account = (value: string | null) => {
+    if (!value) return null;
+    const id = accountIds(value)[0];
+    if (id) return ids.includes(id) ? id : null;
+    return /^\d{8,}$/.test(value) ? null : value;
+  };
+  const isId = (value: string | null) => value != null && ids.includes(value);
+  let cuenta = account(draft.cuenta);
+  let cuentaDestino = account(draft.cuentaDestino);
+  if (ids.length) {
+    if (["asignar", "recargar", "vincular"].includes(kind)) {
+      cuentaDestino = isId(cuentaDestino) ? cuentaDestino : isId(cuenta) ? cuenta : ids[0];
+      cuenta = null;
+    } else if (["recuperar", "renombrar", "desvincular"].includes(kind)) {
+      cuenta = isId(cuenta) ? cuenta : isId(cuentaDestino) ? cuentaDestino : ids[0];
+      cuentaDestino = null;
+    } else {
+      // "a la 77… desde la 78…": la primera es el destino.
+      const before = plain(message.slice(0, message.indexOf(ids[0])));
+      const firstReceives = /\b(a|hacia|para)( la| esta)?( cuenta)?( ads)?( con)?( id)?\s*:?\s*$/.test(before);
+      if (ids.length > 1) {
+        if (!(isId(cuenta) && isId(cuentaDestino) && cuenta !== cuentaDestino)) {
+          [cuenta, cuentaDestino] = firstReceives ? [ids[1], ids[0]] : [ids[0], ids[1]];
+        }
+      } else if (!isId(cuenta) && !isId(cuentaDestino)) {
+        if (firstReceives) cuentaDestino = ids[0];
+        else cuenta = ids[0];
+      }
+    }
+  }
+
+  const person = (value: string | null) => {
+    if (!value) return null;
+    const email = emailsIn(value)[0];
+    if (email) return emails.includes(email) ? email : null;
+    return /^\d+$/.test(value) ? null : value;
+  };
+  let cliente = person(draft.cliente);
+  let clienteDestino = person(draft.clienteDestino);
+  const free = emails.filter((e) => e !== cliente && e !== clienteDestino);
+  cliente ??= free.shift() ?? null;
+  if (kind === "entre_clientes") clienteDestino ??= free.shift() ?? null;
+
+  let nombreNuevo = draft.nombreNuevo;
+  if (kind === "renombrar") {
+    // Tras los dos puntos el nombre va tal cual: la IA a veces lo recorta.
+    const literal = /(?:nombre(?: nuevo)?|(?:se )?llam\w+)(?: es| de)?\s*:\s*([^\n]+)/i.exec(message)?.[1];
+    if (literal) {
+      nombreNuevo = text(literal.replace(/[\s,.]*(por ?fa(vor)?|pls|gracias)[\s.!]*$/i, "").replace(/^["«“\s]+|["»”\s]+$/g, ""), 100) ?? nombreNuevo;
+    }
+    nombreNuevo ??= text(/(?:a nombre de|nombre nuevo|nuevo nombre|(?:se )?llam\w+)\s*(?:es\s*)?:?\s*["«“]?([^"»”]{3,100})/i.exec(message)?.[1], 100);
+    // "a nombre de: X" es el nombre nuevo, no un cliente.
+    if (cliente && nombreNuevo && plain(cliente) === plain(nombreNuevo)) cliente = null;
+  }
+
+  let rest = plain(message);
+  for (const known of [...ids, ...emails.map(plain)]) rest = rest.split(known).join(" ");
+  rest = rest.replace(/\bbm\s*\d+/g, " ");
+  const money = ["recargar", "asignar", "transferir", "recuperar", "entre_clientes"].includes(kind);
+  const amount = money && !draft.monto ? amountIn(rest) : null;
+  const monto = draft.monto ?? (amount ? (amount.cents / 100).toFixed(2).replace(/\.00$/, "") : null);
+  const whole = /\btodo\b/.test(rest) || !/\d|\b(dolar|usd|soles|mitad|parte)/.test(rest);
+  // El motivo queda guardado a su nombre: solo vale si lo escribió así.
+  const motivo = draft.motivo && plain(message).includes(plain(draft.motivo)) && draft.motivo.length >= 3 ? draft.motivo : null;
+
+  return {
+    ...draft,
+    cliente,
+    clienteDestino,
+    cuenta,
+    cuentaDestino,
+    nombreNuevo,
+    monto,
+    moneda: draft.moneda ?? amount?.currency ?? null,
+    motivo,
+    todo: kind === "recuperar" && !monto && whole,
+    cuentas: ids,
   };
 }
 
 /** Respaldo sin IA: reconoce la acción por palabras; el resto lo llena soporte. */
+/** Lo que nunca se hace, aunque la IA lo confunda con una acción permitida. */
+export function isForbidden(message: string): boolean {
+  return /\b(regala(le|les|me)?|regalar(le|les)?)\b|\bsin (comprobante|pagar)\b|\b(baj|sub|cambi|quit|ajust)\w* .{0,15}\bcomision/.test(plain(message));
+}
+
 export function draftFromKeywords(message: string): BotDraft | null {
-  const m = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const m = plain(message);
+  if (isForbidden(message)) return null;
   const rules: Array<[RegExp, BotKind]> = [
-    [/\b(desvincul|desconect|desenlaz)/, "desvincular"],
-    [/\b(vincul|enlaz)|^(?!.*(saldo|usd|dolar|soles|\$|crea)).*\b(da|dame|dale|denle|asign\w*|pasa\w*|entreg\w*|necesit\w*|quier\w*)\b.*cuentas? (ads )?libres?\b/, "vincular"],
-    [/\b(renombr|cambi\w* (el |de )?nombre|nombre nuevo)/, "renombrar"],
+    [/\b(desvincul|desconect|desenlaz)|^(?!.*(saldo|usd|dolar|soles|\$)).*\bquit\w* .*\bcuentas?\b/, "desvincular"],
+    [/\b(vincul|enlaz)|^(?!.*(saldo|usd|dolar|soles|\$|crea)).*\b(da|dar|dame|dale|darle|denle|asign\w*|pasa\w*|entreg\w*|necesit\w*|quier\w*)\b.*cuentas? (ads )?libres?\b/, "vincular"],
+    [/\b(renombr|cambi\w* (el |de )?nombre|nombre nuevo|nuevo nombre|pon\w* (de |el )?nombre)/, "renombrar"],
+    // "darle las siguientes cuentas a ana@…" con sus ID.
+    [/^(?!.*(saldo|usd|dolar|soles|\$|\b(crea|borr|elimin)))(?=[^]*\d{15})(?=[^]*\bcuentas?\b)[^]*\b(da|dar|dame|dale|darle|darselas?|dasel[ao]s?|denle|asign\w*|pasa\w*|entreg\w*)\b/, "vincular"],
     [/\b(otro cliente|otra persona|quit\w* .*(saldo|usd|dolares).* (y )?(asign|da|pas))/, "entre_clientes"],
     [/\b(recuper|(devolv|devuelv)\w* .*(cartera|tarjeta)|banea)/, "recuperar"],
-    [/\b(transfi?er|pasa\w* .*cuenta)/, "transferir"],
+    [/\b(transfi?er|transfier|pasa\w* .*cuenta)|\b(muev|mover|pasa)\w*\b.*\d{15}.*\d{15}/, "transferir"],
     [/\b(recarg|comprobante|voucher|yape|pago por chat)/, "recargar"],
-    [/\b(asign)/, "asignar"],
+    [/\b(asign|(pon|carg|met|agreg|sum)\w* .*(\d|saldo).*\b(cuenta|\d{15}))/, "asignar"],
   ];
   const kind = rules.find(([re]) => re.test(m))?.[1];
   if (!kind) return null;
-  return {
+  const draft: BotDraft = {
     kind,
-    cliente: /[^\s,;:<>()]+@[^\s,;:<>()]+\.[a-z]{2,}/i.exec(message)?.[0] ?? null,
+    cliente: null,
     cuenta: null,
     clienteDestino: null,
     cuentaDestino: null,
@@ -313,7 +449,11 @@ export function draftFromKeywords(message: string): BotDraft | null {
     nombreNuevo: null,
     cuentaLibre: kind === "vincular" && /\blibres?\b/.test(m),
     bm: bmBucket(/\bbm ?(\d{2,3})\b/.exec(m)?.[1]),
+    motivo: null,
+    todo: false,
+    cuentas: [],
   };
+  return completeDraft(draft, message);
 }
 
 export type BotSummary = {

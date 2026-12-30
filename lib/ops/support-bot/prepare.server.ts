@@ -67,11 +67,7 @@ export async function assertAccountCanBeUnlinked(cliente: BotCliente, account: B
   return reasons;
 }
 
-export async function prepareBotAction(
-  input: BotInput,
-  actorId: string,
-  file: File | null,
-): Promise<{
+type PreparedAction = {
   cliente: BotCliente;
   target: BotCliente | null;
   payload: BotPayload;
@@ -79,7 +75,55 @@ export async function prepareBotAction(
   approvals: string[];
   /** Lo que se mide contra el tope y se guarda en el registro. */
   amountCents: number | null;
-}> {
+};
+
+/** Cuenta sin cliente (libre o suelta): solo se le puede cambiar el nombre en TikTok. */
+async function prepareLooseRename(input: BotInput): Promise<PreparedAction> {
+  const advertiserId = input.fromAdvertiserId!;
+  if (isStaffBlockedAdvertiserId(advertiserId)) throw new BotError("Esa cuenta está bloqueada por gerencia.", 403);
+  const bc = await probeAgencyBcForAdvertiser({ advertiserId });
+  if (!bc) throw new BotError(`No encontré la cuenta ${advertiserId} en nuestros BM. Revisa el ID.`, 404);
+  const info = await readAdvertiserInfo(advertiserId);
+  if (!info) throw new BotError("TikTok no respondió y no pude revisar la cuenta. Inténtalo en unos minutos.", 503);
+  if (!info.enabled) throw new BotError("La cuenta está inactiva en TikTok y ahí no se puede cambiar el nombre.", 409);
+  const bmBucket = bc.bmBucket ?? bucketFromBc(bc.bcId);
+  if (bmBucket === "10") throw new BotError("TikTok no deja cambiar nombres del BM 10 desde aquí. Hay que hacerlo a mano en Ads Manager.", 409);
+  if (info.name === input.newName) throw new BotError("Ya tiene ese nombre.");
+  const warnings = ["Esta cuenta no tiene cliente: el nombre cambia solo en TikTok."];
+  if (/libre/i.test(input.newName!)) {
+    warnings.push("Seguirá saliendo en «Cuentas libres», porque el nombre nuevo lleva la palabra «libre».");
+  } else if (/libre/i.test(info.name)) {
+    warnings.push("Dejará de salir en «Cuentas libres», porque el nombre nuevo no lleva la palabra «libre».");
+  }
+  return {
+    cliente: { id: "", name: "Sin cliente", organizationId: null, walletCents: 0, blocked: false, accounts: [] },
+    target: null,
+    payload: { input },
+    summary: {
+      title: BOT_ACTIONS.renombrar.title,
+      rows: [
+        { label: "ID", value: advertiserId },
+        { label: "Nombre actual", value: `${info.name}${bmBucket ? ` · BM ${bmBucket}` : ""}` },
+        { label: "Nombre nuevo", value: input.newName! },
+      ],
+      warnings,
+      mustConfirm: null,
+    },
+    approvals: [],
+    amountCents: null,
+  };
+}
+
+export async function prepareBotAction(
+  input: BotInput,
+  actorId: string,
+  file: File | null,
+): Promise<PreparedAction> {
+  if (input.kind === "renombrar" && !input.clienteId) {
+    const owner = await findAccountOwner(input.fromAdvertiserId!);
+    if (!owner) return prepareLooseRename(input);
+    input = { ...input, clienteId: owner.clienteId };
+  }
   const cliente = await loadBotCliente(input.clienteId);
   const target = input.targetClienteId ? await loadBotCliente(input.targetClienteId) : null;
   const payload: BotPayload = { input };
@@ -101,7 +145,7 @@ export async function prepareBotAction(
   if (input.kind === "renombrar") {
     const account = requireAccount(cliente, input.fromAdvertiserId!);
     if (account.name === input.newName) throw new BotError("Ya tiene ese nombre.");
-    rows.push({ label: "Nombre actual", value: account.name }, { label: "Nombre nuevo", value: input.newName! });
+    rows.push({ label: "ID", value: account.advertiserId }, { label: "Nombre actual", value: account.name }, { label: "Nombre nuevo", value: input.newName! });
     if (account.disabled) warnings.push("La cuenta está inactiva: el nombre cambia en el panel, no en TikTok.");
     return finish();
   }

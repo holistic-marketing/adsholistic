@@ -119,10 +119,12 @@ export async function prepareAction(input: BotInput, actor: BotActor, file: File
   const summary = { ...prepared.summary, warnings: [...prepared.summary.warnings] };
   if (actor.isSuperAdmin) summary.warnings.unshift(...prepared.approvals);
 
-  const { data: recent } = await table()
-    .select("id")
-    .eq("kind", input.kind)
-    .eq("cliente_id", prepared.cliente.id)
+  let same = table().select("id").eq("kind", input.kind).eq("cliente_id", prepared.cliente.id);
+  // Varias cuentas del mismo cliente seguidas es normal: solo se avisa si es la misma cuenta.
+  if (prepared.amountCents == null || input.kind === "recuperar") {
+    same = same.contains("payload", { input: { fromAdvertiserId: input.fromAdvertiserId, toAdvertiserId: input.toAdvertiserId } });
+  }
+  const { data: recent } = await same
     .in("status", ["executing", "succeeded", "partial", "pending_approval"])
     .gte("created_at", new Date(Date.now() - 30 * 60_000).toISOString())
     .limit(1);
