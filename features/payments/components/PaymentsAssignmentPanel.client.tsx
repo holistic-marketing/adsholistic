@@ -116,13 +116,15 @@ export function PaymentsAssignmentPanel({
 
     for (const id of advertiserIds) {
       const metric = metricsByAdvertiser[id];
-      if (metric?.balanceUsd == null) continue;
+      // Total real de la cuenta en TikTok (incluye saldo que no es efectivo).
+      const liveUsd = metric?.displayBalanceUsd ?? metric?.balanceUsd;
+      if (!metric || liveUsd == null) continue;
       stale ||= Boolean(metric.stale);
       if (isTikTokBudgetCupoBalance(metric)) {
-        cupo += metric.balanceUsd;
+        cupo += liveUsd;
         cupoCount += 1;
       } else {
-        cash += metric.balanceUsd;
+        cash += liveUsd;
         cashCount += 1;
       }
     }

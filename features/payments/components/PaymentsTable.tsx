@@ -141,6 +141,7 @@ export function PaymentsTable({
         loading={liveMetricsLoading}
         agencyBmFunding={agencyBmFunding}
         compact={compact}
+        hideLedgerLine={clientSelfService}
       />
     );
   }

@@ -30,6 +30,8 @@ interface PaymentsAccountBalanceCellProps {
   loading?: boolean;
   agencyBmFunding?: boolean;
   compact?: boolean;
+  /** Cliente: una sola cifra (la de TikTok), sin la línea del ledger interno. */
+  hideLedgerLine?: boolean;
 }
 
 export function PaymentsAccountBalanceCell({
@@ -39,6 +41,7 @@ export function PaymentsAccountBalanceCell({
   loading = false,
   agencyBmFunding = false,
   compact = false,
+  hideLedgerLine = false,
 }: PaymentsAccountBalanceCellProps) {
   const t = useTranslations("payments");
   const formatUpdatedAgo = useFormatUpdatedAgo();
@@ -175,7 +178,8 @@ export function PaymentsAccountBalanceCell({
         </p>
       ) : null}
 
-      {hasLedger &&
+      {!hideLedgerLine &&
+      hasLedger &&
       creditUsd != null &&
       (agencyBmFunding || ledgerDiffers) ? (
         <p
