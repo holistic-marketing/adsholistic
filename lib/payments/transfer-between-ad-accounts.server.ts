@@ -218,6 +218,8 @@ export async function transferBetweenAdAccountsWithTikTok(
       amountCents: transferCents,
       requestedBy: input.requestedBy,
       agencyBmFunding: Boolean(input.agencyBmFunding),
+      // El saldo que el cliente mueve entre sus cuentas debe seguir siendo movible.
+      cashOnly: true,
       idempotencyKey: `transfer-allocate:${transferId}`,
       description: `Transferencia ${fromAccount.name} → ${toAccount.name}`,
     });

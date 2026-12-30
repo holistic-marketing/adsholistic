@@ -65,6 +65,8 @@ export interface AllocateWithTikTokInput {
   crossBmFunding?: boolean;
   /** BC origen para crossBmFunding. Default: BM 30 (Holistic PE). */
   crossBmSourceBcId?: string;
+  /** Fondear solo con cash del BM (transferencias entre cuentas del cliente). */
+  cashOnly?: boolean;
 }
 
 export interface AllocateWithTikTokResult {
@@ -523,6 +525,7 @@ export async function allocateWithOptionalTikTokFunding(
           cashAmount,
           requestId: transferRequestId ?? `bc:${idempotencyKey}`,
           transferType: "RECHARGE",
+          cashOnly: input.cashOnly,
         });
         tiktokRequestId = transfer.tiktokRequestId;
         tiktokFundingSource = transfer.fundingSource;

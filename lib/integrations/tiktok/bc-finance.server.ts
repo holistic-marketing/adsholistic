@@ -29,6 +29,8 @@ export interface TikTokBcTransferInput {
   requestId: string;
   transferType?: TikTokBcTransferType;
   organizationId?: string;
+  /** true: fondear solo con cash (el destino queda retirable/transferible). */
+  cashOnly?: boolean;
 }
 
 export interface TikTokBcTransferResult {
@@ -466,6 +468,7 @@ export async function transferBcFundsToAdvertiser(
           balanceDetail,
           cashAmount,
           transferType === "RECHARGE" &&
+            !input.cashOnly &&
             process.env.TIKTOK_BC_PREFER_GRANT !== "0",
         )
       : { source: "cash" as const, available: Infinity };
