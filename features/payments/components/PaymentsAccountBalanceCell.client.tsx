@@ -74,7 +74,8 @@ export function PaymentsAccountBalanceCell({
     );
   }
 
-  const creditUsd = metric?.balanceUsd;
+  // Incluye el crédito de TikTok (grant): si no, la cuenta fondeada con crédito se ve en $0.
+  const creditUsd = metric?.displayBalanceUsd ?? metric?.balanceUsd;
   const spendToday = metric?.spendTodayUsd;
   const budgetParts = compact ? formatTikTokBudgetLimitParts(metric) : null;
   const budgetLimitLine = compact ? null : formatTikTokBudgetLimitLine(metric);
