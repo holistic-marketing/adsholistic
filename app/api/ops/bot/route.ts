@@ -3,10 +3,10 @@ import { getSession } from "@/lib/auth/session.server";
 import { findHecomClientesByEmail } from "@/lib/hecom/clientes.server";
 import { getActingAsCliente } from "@/lib/hecom/selected-cliente.server";
 import { buscarClientes } from "@/lib/ops/assistant-tools.server";
-import { listFreeAccounts, loadBotCliente } from "@/lib/ops/support-bot/accounts.server";
+import { findAccountsByIds, findClientesByPanelEmail, listFreeAccounts, loadBotCliente, searchAccounts } from "@/lib/ops/support-bot/accounts.server";
 import type { BotActor } from "@/lib/ops/support-bot/execute.server";
 import { interpretMessage } from "@/lib/ops/support-bot/interpret.server";
-import { BLOCKED_MESSAGE, BotError, parseBotInput } from "@/lib/ops/support-bot/policy";
+import { BATCH_MAX, BLOCKED_MESSAGE, BotError, parseBotInput } from "@/lib/ops/support-bot/policy";
 import {
   cancelAction,
   confirmAction,
@@ -102,12 +102,25 @@ export async function POST(request: Request) {
         // Un correo completo se busca exacto y en vivo: vale también para clientes recién creados.
         if (/^\S+@\S+\.\S+$/.test(query)) {
           const clientes = (await findHecomClientesByEmail(query)).filter((c) => !/^\[DUP\]/i.test(c.name));
-          return reply({ clientes: clientes.map((c) => ({ id: c.id, name: c.name, detail: query.toLowerCase() })) });
+          const detail = query.toLowerCase();
+          if (clientes.length) return reply({ clientes: clientes.map((c) => ({ id: c.id, name: c.name, detail })) });
+          // Puede entrar al panel con un correo distinto al de su ficha.
+          const panel = await findClientesByPanelEmail(query);
+          return reply({ clientes: panel.clientes.map((c) => ({ ...c, detail })), panelUser: panel.panelUser });
         }
         const found = await buscarClientes({ texto: query });
         return reply({
           clientes: (found.coincidencias ?? []).map((c) => ({ id: c.cliente_id, name: c.nombre })),
         });
+      }
+
+      case "cuentas": {
+        if (Array.isArray(body.ids)) {
+          const ids = [...new Set(body.ids.map(String))].filter((id) => /^\d{10,25}$/.test(id)).slice(0, BATCH_MAX);
+          return reply({ cuentas: ids.length ? await findAccountsByIds(ids) : [] });
+        }
+        const query = String(body.query ?? "").trim().slice(0, 100);
+        return reply({ cuentas: query.length < 3 ? [] : await searchAccounts(query) });
       }
 
       case "libres":

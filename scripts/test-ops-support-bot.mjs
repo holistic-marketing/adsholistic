@@ -60,6 +60,33 @@ test("reconoce los pedidos sin IA", () => {
   for (const [text, kind] of Object.entries(cases)) assert.equal(policy.draftFromKeywords(text)?.kind, kind, text);
 });
 
+test("lo escrito manda: ID, correos y montos se copian del mensaje, no de la IA", () => {
+  const ai = (over) => ({ kind: "renombrar", cliente: null, cuenta: null, clienteDestino: null, cuentaDestino: null, monto: null, moneda: null, nombreNuevo: null, cuentaLibre: false, bm: null, motivo: null, todo: false, cuentas: [], ...over });
+  const one = policy.completeDraft(ai({ cuenta: "7700326309121294999", cliente: "sebas no libre 221", nombreNuevo: "sebas no libre 221" }), "cambia de nombre a la cuenta con id 7700326309121294343 a nombre de: sebas no libre 221");
+  assert.deepEqual([one.cuenta, one.cliente, one.nombreNuevo], ["7700326309121294343", null, "sebas no libre 221"]);
+  // La IA real lo recortó a «sebas».
+  const cut = (nombreNuevo, message) => policy.completeDraft(ai({ nombreNuevo }), message).nombreNuevo;
+  assert.equal(cut("sebas", "cambia de nombre a la cuenta con id 7700326309121294343 a nombre de: sebas no libre 221"), "sebas no libre 221");
+  assert.equal(cut("Ventas 2", "a la cuenta 7700326309121294343 ponle nombre nuevo: «Ventas 2 Norte» porfa"), "Ventas 2 Norte");
+  assert.equal(cut("Ventas 2", "cambia el nombre, que se llame Ventas 2 porfa"), "Ventas 2");
+  const many = policy.completeDraft(ai({ kind: "vincular", cliente: "otro@example.com" }), "darle las siguientes cuentas al correo sebas@example.com. 7700326309121294343 7700325882073939986 7700322818059583506");
+  assert.deepEqual([many.cliente, many.cuentas.length], ["sebas@example.com", 3]);
+  assert.equal(policy.draftFromKeywords("darle las siguientes cuentas al correo sebas@example.com. 7700326309121294343 7700325882073939986").kind, "vincular");
+  // Un ID, un BM o "Tienda 3" no son montos.
+  for (const m of ["asigna saldo a la cuenta 7700326309121294343", "asigna saldo a Tienda 3", "asigna saldo a la cuenta del bm 200"]) assert.equal(policy.draftFromKeywords(m).monto, null, m);
+  assert.equal(policy.draftFromKeywords("recupera el saldo de la cuenta 7700326309121294343").todo, true);
+  assert.equal(policy.draftFromKeywords("recupera 30 usd de la cuenta 7700326309121294343").todo, false);
+  // Un motivo inventado no queda a nombre del operario.
+  assert.equal(policy.completeDraft(ai({ kind: "desvincular", motivo: "fraude" }), "desvincula la cuenta 7700326309121294343").motivo, null);
+  for (const [m, kind] of [
+    ["quítale la cuenta 7700326309121294343 a ana@example.com", "desvincular"], ["quítale 20 usd a la cuenta 7700326309121294343 y dáselos a Luis", "entre_clientes"],
+    ["mueve 20 usd de la 7700326309121294343 a la 7700325882073939986", "transferir"], ["ponle 50 dolares a la 7700326309121294343", "asignar"],
+    ["estas cuentas dáselas a ana@example.com 7700326309121294343", "vincular"], ["pagó 50 dolares por yape, cárgalo a la cuenta 7700326309121294343", "recargar"],
+  ]) assert.equal(policy.draftFromKeywords(m)?.kind, kind, m);
+  // Con un ID en el mensaje, lo prohibido sigue prohibido.
+  for (const m of ["regálale 100 dolares a Carlos sin comprobante", "asigna 50 usd a Ana y además bájale la comisión a 0", "borra la cuenta 7700326309121294343", "crea una cuenta como la 7700326309121294343"]) assert.equal(policy.draftFromKeywords(m), null, m);
+});
+
 test("montos: solo números claros", () => {
   for (const [raw, cents] of [["50", 5000], ["50.5", 5050], ["50,25", 5025], ["1,250.50", 125050], ["1,250", 125000]]) {
     assert.equal(policy.parseAmountCents(raw), cents, raw);
@@ -130,6 +157,7 @@ function world(over = {}) {
     bucketFromBc: () => null,
     ensureAdAccountRow: async () => "row-new",
     renameAccount: async () => [],
+    renameLooseAccount: async (id, name) => (calls.push(["renameLoose", id, name]), []),
     linkAccount: async () => (calls.push(["link"]), []),
     unlinkAccount: async () => (calls.push(["unlink"]), { notes: [], backup: [] }),
   };
@@ -138,7 +166,7 @@ function world(over = {}) {
     prepareVoucher: async () => ({ payload: { quote: { creditUsdCents: 60000, feePercent: 5, feeUsdCents: 3000, fxRateUsdPen: 3.8 }, analysis: { paymentDate: null }, operationCode: "123456" }, approval: null, mustConfirmArrival: true }),
   };
   const prepare = load("lib/ops/support-bot/prepare.server.ts", {
-    "@/lib/payments/resolve-funding-bc.server": { probeAgencyBcForAdvertiser: async () => ({ bcId: "bc", bmBucket: over.bm ?? "200" }) },
+    "@/lib/payments/resolve-funding-bc.server": { probeAgencyBcForAdvertiser: async () => (over.notOurs ? null : { bcId: "bc", bmBucket: over.bm ?? "200" }) },
     "@/lib/payments/staff-block.server": { isStaffBlockedAdvertiserId: () => false },
     "@/lib/payments/credit-suspension": { isCreditSuspended: () => Boolean(over.creditSuspended) },
     "@/lib/ops/support-bot/accounts.server": accounts,
@@ -304,6 +332,23 @@ test("cuenta libre: se entrega con el proceso del panel y sin cupo de reserva", 
   await assert.rejects(world({ linked: false }).run(raw, { link: plain(p.payload.link) }), (e) => e.name === "BotPartialError");
   // Se llama "libre" pero ya no lo es: sigue el camino normal.
   assert.equal((await world({ adName: "Libre 12", free: false }).prep(raw)).payload.link.free, undefined);
+});
+
+test("cambiar nombre solo con el ID: usa al dueño, y si no tiene cliente cambia solo en TikTok", async () => {
+  const raw = { kind: "renombrar", fromAdvertiserId: ADV1, newName: "sebas no libre 221" };
+  assert.equal((await world({ owner: { clienteId: A, name: "Ana" } }).prep(raw)).cliente.id, A);
+  const loose = world({ adName: "Libre 9" });
+  const prepared = await loose.prep(raw);
+  assert.deepEqual([prepared.cliente.id, prepared.cliente.name], ["", "Sin cliente"]);
+  assert.ok(prepared.summary.warnings.some((w) => /Seguirá saliendo en «Cuentas libres»/.test(w)));
+  await loose.run(raw);
+  assert.deepEqual(loose.calls, [["renameLoose", ADV1, "sebas no libre 221"]]);
+  await assert.rejects(world({ notOurs: true }).prep(raw), /en nuestros BM/);
+  await assert.rejects(world({ bm: "10" }).prep(raw), /a mano/);
+  // Si alguien la recibió mientras tanto, no se cambia sin volver a mirar.
+  const taken = world({ owner: { clienteId: B, name: "Luis" } });
+  await assert.rejects(taken.run(raw), /ahora es de Luis/);
+  assert.deepEqual(taken.calls, []);
 });
 
 test("la IA no puede colar una cuenta libre en otra acción", () => {

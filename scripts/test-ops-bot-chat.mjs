@@ -13,7 +13,7 @@ function load(path, mocks = {}) {
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const mod = { exports: {} };
   vm.runInNewContext(code, {
-    module: mod, exports: mod.exports, console, fetch() { throw new Error("sin red"); },
+    module: mod, exports: mod.exports, console, Error, fetch() { throw new Error("sin red"); },
     URL: { createObjectURL: () => "blob:x" },
     require: (id) => {
       if (id in mocks) return mocks[id];
@@ -39,6 +39,12 @@ const FREE = [
   { advertiserId: "7100000000000000002", name: "Libre 2", bmBucket: "300" },
   { advertiserId: "7100000000000000003", name: "Libre 3", bmBucket: "200" },
 ];
+// 71… libre sin dueño, 79… no es nuestra.
+const LOOSE = [...FREE.map((f) => ({ ...f, clienteId: null, clienteName: null, ours: true })), { advertiserId: "7200000000000000001", name: "Suelta 1", bmBucket: "200", clienteId: null, clienteName: null, ours: true }];
+const owned = () => Object.values(CLIENTES).flatMap((c) => c.accounts.map((a) => ({ advertiserId: a.advertiserId, name: a.name, bmBucket: a.bmBucket, clienteId: c.id, clienteName: c.name, ours: true })));
+const PEPE = "33333333-3333-4333-8333-333333333333";
+CLIENTES[PEPE] = { id: PEPE, name: "Pepe Ríos", hasWallet: true, walletCents: 9000, blocked: false, accounts: [acc(7, { name: "Zapatos" })] };
+const ID = (n) => `700000000000000000${n}`;
 const view = (over = {}) => ({ id: "act1", kind: "asignar", status: "prepared", clienteName: "Ana Torres", actorEmail: "s@x.test", amountCents: 5000, approvalReasons: [], summary: { title: "Asignar saldo", rows: [], warnings: [], mustConfirm: null }, result: null, error: null, createdAt: "", stuck: false, ...over });
 
 function bot(handlers = {}, storage = null) {
@@ -47,6 +53,11 @@ function bot(handlers = {}, storage = null) {
     list: () => ({ userId: "u1", isSuperAdmin: false, pending: [], recent: [] }),
     search: ({ query }) => ({ clientes: Object.values(CLIENTES).filter((c) => c.name.toLowerCase().includes(query.toLowerCase()) || (query === "ana@example.com" && c.id === ANA)).map((c) => ({ id: c.id, name: c.name, detail: query.includes("@") ? query : undefined })) }),
     cliente: ({ clienteId }) => ({ cliente: CLIENTES[clienteId] }),
+    cuentas: ({ ids, query }) => ({
+      cuentas: ids
+        ? ids.map((id) => [...owned(), ...LOOSE].find((a) => a.advertiserId === id) ?? { advertiserId: id, name: `Cuenta ${id}`, bmBucket: null, clienteId: null, clienteName: null, ours: false })
+        : owned().filter((a) => a.name.toLowerCase().includes(query.toLowerCase()) || a.advertiserId.includes(query)),
+    }),
     libres: () => ({ accounts: FREE, failed: [] }),
     interpret: ({ message }) => { const draft = policy.draftFromKeywords(message); return draft ? { draft } : { blocked: true, message: policy.BLOCKED_MESSAGE }; },
     prepare: (body) => ({ action: view({ kind: body.kind, ...handlers.view }) }),
@@ -97,7 +108,10 @@ test("si pide un BM solo ofrece libres de ese BM; también acepta un ID", async 
   await b.type("dale una cuenta libre del bm 300 a ana@example.com");
   assert.deepEqual(b.labels(), ["Libre 1", "Libre 2", "Cancelar"]);
   await b.type("7999999999999999999");
-  assert.equal(b.sent("prepare")[0].toAdvertiserId, "7999999999999999999");
+  assert.ok(b.chat().messages.some((m) => m.lines?.some((l) => /no está en nuestros BM/.test(l))));
+  assert.equal(b.sent("prepare").length, 0);
+  await b.type("7200000000000000001");
+  assert.equal(b.sent("prepare")[0].toAdvertiserId, "7200000000000000001");
 });
 
 test("lo que no está en la lista se bloquea y no toca nada", async () => {
@@ -132,7 +146,8 @@ test("transferir no ofrece la misma cuenta y deja sacar de una inactiva", async 
   await b.type("Ana Torres");
   assert.deepEqual(b.labels(), ["Tienda 1", "Tienda 3", "Cancelar"]);
   await b.tap("Tienda 1");
-  assert.deepEqual(b.labels(), ["Tienda 2", "Cancelar"]);
+  // Solo queda una que puede recibir: no se pregunta, y no es la misma.
+  assert.equal(b.chat().flow.values.cuentaDestino.id, ID(2));
 });
 
 test("corregir con el lápiz: cancela lo preparado y olvida las cuentas del otro cliente", async () => {
@@ -287,4 +302,196 @@ test("montos escritos de varias formas", () => {
     assert.deepEqual([r?.amount, r?.currency], [amount, currency], text);
   }
   for (const text of ["", "cien", "0", "-5", "10 a 20", "S/ 10 usd"]) assert.equal(flow.readAmount(text), null, text);
+});
+
+const said = (b, re) => assert.ok(b.chat().messages.some((m) => re.test([m.text, ...(m.lines ?? [])].join("\n"))), `no dijo ${re}: ${b.chat().messages.map((m) => m.text).join(" | ")}`);
+const noAsk = (b) => assert.ok(!b.chat().messages.some((m) => m.role === "bot" && /¿(Qué cuenta|De qué cliente|A qué cliente)/.test(m.text)));
+
+test("captura 1: cambiar el nombre con el ID no pregunta el cliente", async () => {
+  const b = bot();
+  await b.type(`cambia de nombre a la cuenta con id ${ID(7)} a nombre de: sebas no libre 221`);
+  const p = b.sent("prepare")[0];
+  assert.deepEqual([p.kind, p.clienteId, p.fromAdvertiserId, p.newName], ["renombrar", PEPE, ID(7), "sebas no libre 221"]);
+  noAsk(b);
+  // Una cuenta sin cliente también se puede renombrar.
+  const loose = bot();
+  await loose.type("cambia de nombre a la cuenta con id 7200000000000000001 a nombre de: sebas no libre 221");
+  assert.equal(loose.sent("prepare")[0].clienteId ?? "", "");
+  // Una que no es nuestra: lo dice y no sigue a ciegas.
+  const bad = bot();
+  await bad.type("cambia de nombre a la cuenta con id 7700326309121294343 a nombre de: sebas no libre 221");
+  said(bad, /No encontré la cuenta 7700326309121294343 en nuestros BM/);
+  assert.equal(bad.sent("prepare").length, 0);
+});
+
+test("captura 2: varias cuentas a un correo, escrito a mitad de otro pedido", async () => {
+  const b = bot();
+  await b.store.send({ label: "Cambiar nombre", order: "accion:renombrar" });
+  await b.type("darle las siguientes cuentas al correo ana@example.com.\n7100000000000000001\n7100000000000000002\n7100000000000000003");
+  const p = b.sent("prepare");
+  assert.deepEqual(p.map((x) => [x.kind, x.clienteId, x.toAdvertiserId]), FREE.map((f) => ["vincular", ANA, f.advertiserId]));
+  assert.equal(b.sent("confirm").length, 0);
+  assert.equal(b.chat().messages.filter((m) => m.type === "resumen").length, 1);
+  await b.type("sí");
+  assert.equal(b.sent("confirm").length, 3);
+  assert.equal(b.chat().flow, null);
+});
+
+test("captura 2 con datos que no sirven: dice qué falla de las cuentas y del correo", async () => {
+  const b = bot({ search: () => ({ clientes: [], panelUser: true }) });
+  await b.type("darle las siguientes cuentas al correo sebas@example.com. 7700326309121294343 7700325882073939986 7700322818059583506");
+  said(b, /7700325882073939986: no está en nuestros BM/);
+  said(b, /entra al panel, pero no está como cliente en Hecom/);
+  assert.equal(b.chat().flow, null);
+  assert.equal(b.sent("prepare").length, 0);
+});
+
+test("solo el correo dentro de una frase: busca el correo, no la frase", async () => {
+  const b = bot();
+  await b.store.send({ label: "x", order: "accion:asignar" });
+  await b.type("es del correo ana@example.com porfa");
+  assert.equal(b.sent("search")[0].query, "ana@example.com");
+  assert.equal(b.chat().flow.values.cliente.id, ANA);
+});
+
+test("con el ID, cada acción de saldo solo pregunta lo que falta", async () => {
+  const a = bot();
+  await a.type(`asigna 50 dólares a la cuenta ${ID(7)}`);
+  assert.deepEqual([a.sent("prepare")[0].clienteId, a.sent("prepare")[0].toAdvertiserId, a.sent("prepare")[0].amount], [PEPE, ID(7), "50.00"]);
+  const r = bot();
+  await r.type(`recupera el saldo de la cuenta baneada ${ID(3)}`);
+  assert.deepEqual([r.sent("prepare")[0].clienteId, r.sent("prepare")[0].fromAdvertiserId], [ANA, ID(3)]);
+  const t = bot();
+  await t.type(`transfiere 20 usd de ${ID(1)} a ${ID(2)}`);
+  assert.deepEqual([t.sent("prepare")[0].kind, t.sent("prepare")[0].fromAdvertiserId, t.sent("prepare")[0].toAdvertiserId], ["transferir", ID(1), ID(2)]);
+  const v = bot();
+  await v.type(`transfiere 20 usd a la cuenta ${ID(2)} desde la ${ID(1)}`);
+  assert.deepEqual([v.sent("prepare")[0].fromAdvertiserId, v.sent("prepare")[0].toAdvertiserId], [ID(1), ID(2)]);
+  const d = bot();
+  await d.type(`desvincula la cuenta ${ID(7)}`);
+  assert.equal(d.chat().flow.values.cliente.id, PEPE);
+  assert.equal(store_field(d), "motivo");
+  const g = bot();
+  await g.type(`el cliente pagó 100 soles por yape, cárgalo a la cuenta ${ID(7)}`);
+  assert.equal(g.chat().flow.kind, "recargar");
+  assert.deepEqual([g.chat().flow.values.cliente.id, g.chat().flow.values.cuentaDestino.id, store_field(g)], [PEPE, ID(7), "comprobante"]);
+  for (const x of [a, r, t, v, d, g]) noAsk(x);
+});
+const store_field = (b) => b.store.currentField(b.chat())?.key;
+
+test("transferir a la cuenta de otro cliente pasa a «entre clientes» y pide motivo", async () => {
+  const b = bot();
+  await b.type(`transfiere 20 usd de ${ID(1)} a ${ID(7)}`);
+  assert.equal(b.chat().flow.kind, "entre_clientes");
+  assert.equal(store_field(b), "motivo");
+  await b.type("se equivocó de cuenta");
+  const p = b.sent("prepare")[0];
+  assert.deepEqual([p.clienteId, p.targetClienteId, p.fromAdvertiserId, p.toAdvertiserId, p.amount], [ANA, PEPE, ID(1), ID(7), "20.00"]);
+});
+
+test("un ID de otro cliente: dice de quién es y ofrece seguir con ese", async () => {
+  const b = bot();
+  await b.store.send({ label: "x", order: "accion:asignar" });
+  await b.type("ana@example.com");
+  await b.type(ID(7));
+  assert.match(b.last(), /es de Pepe Ríos, no de Ana Torres/);
+  await b.tap("Usar la de Pepe Ríos");
+  assert.deepEqual([b.chat().flow.values.cliente.id, b.chat().flow.values.cuentaDestino.id], [PEPE, ID(7)]);
+});
+
+test("por el nombre de la cuenta también se encuentra al cliente", async () => {
+  const b = bot();
+  await b.store.send({ label: "x", order: "accion:renombrar" });
+  await b.type("zapatos");
+  await b.tap("Zapatos");
+  assert.deepEqual([b.chat().flow.values.cliente.id, b.chat().flow.values.cuentaOrigen.id], [PEPE, ID(7)]);
+});
+
+test("varias cuentas: la que falla queda fuera; un corte frena las que siguen", async () => {
+  const text = "vincula 7100000000000000001 7100000000000000002 7100000000000000003 a ana@example.com";
+  let n = 0;
+  const partial = bot({ prepare: (body) => { if (body.toAdvertiserId === FREE[1].advertiserId) throw new api.BotCallError("Tiene deuda.", false); return { action: view({ id: `v${++n}`, kind: "vincular", amountCents: null }) }; } });
+  await partial.type(text);
+  said(partial, /Libre 2».*Tiene deuda/);
+  await partial.tap("Confirmar");
+  assert.deepEqual(partial.sent("confirm").map((c) => c.id), ["v1", "v2"]);
+
+  n = 0;
+  const cut = bot({ prepare: () => ({ action: view({ id: `v${++n}`, kind: "vincular", amountCents: null }) }), confirm: () => { throw new api.BotCallError("Se cortó.", true); } });
+  await cut.type(text);
+  await cut.tap("Confirmar");
+  assert.equal(cut.sent("confirm").length, 1);
+  assert.deepEqual(cut.sent("cancel").map((c) => c.id), ["v2", "v3"]);
+  said(cut, /No seguí con las 2/);
+});
+
+test("un monto para varias cuentas no se reparte: va de una en una", async () => {
+  const b = bot();
+  await b.type(`asigna 50 usd a ${ID(1)} y ${ID(2)}`);
+  said(b, /de una en una/);
+  assert.equal(b.sent("prepare").length, 1);
+  assert.equal(b.sent("prepare")[0].toAdvertiserId, ID(1));
+});
+
+test("un nombre nuevo o un motivo que parece un pedido se toma tal cual", async () => {
+  const b = bot();
+  await b.type(`desvincula la cuenta ${ID(7)}`);
+  await b.type("el cliente pidió cambiar el nombre y ya no la usa");
+  assert.equal(b.sent("prepare")[0].kind, "desvincular");
+  assert.equal(b.sent("prepare")[0].reason, "el cliente pidió cambiar el nombre y ya no la usa");
+});
+
+test("un chat guardado con la versión anterior sigue funcionando", async () => {
+  const saved = new Map();
+  const storage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) };
+  const a = bot({}, storage);
+  await a.store.refresh();
+  await a.type(`asigna 50 usd a ${ID(7)}`);
+  const chats = JSON.parse(saved.get("ops-bot-chats:u1"));
+  for (const c of chats) if (c.flow) { c.flow.actionId = "viejo"; delete c.flow.actionIds; delete c.flow.batch; }
+  saved.set("ops-bot-chats:u1", JSON.stringify(chats));
+  const b = bot({}, storage);
+  await b.store.refresh();
+  const old = b.store.getState().chats.find((c) => c.flow);
+  assert.deepEqual([...old.flow.actionIds], ["viejo"]);
+  b.store.openChat(old.id);
+  await b.tap("Confirmar");
+  assert.equal(b.sent("confirm")[0].id, "viejo");
+});
+
+test("montos dentro de una frase", () => {
+  for (const [text, amount] of [["son 50 dólares porfa", "50.00"], ["ponle 30", "30.00"], ["serían 1,250.50 usd.", "1250.50"]]) assert.equal(flow.readAmount(text)?.amount, amount, text);
+  for (const text of ["el 50%", "menos -5", "50 o 60"]) assert.equal(flow.readAmount(text), null, text);
+});
+
+test("si nombra a un cliente y el ID es de otro, lo avisa antes de confirmar", async () => {
+  const draft = (cliente) => ({ interpret: ({ message }) => ({ draft: policy.completeDraft({ ...policy.draftFromKeywords(message), cliente }, message) }) });
+  const wrong = bot(draft("Ana"));
+  await wrong.type(`asigna 50 usd a la cuenta ${ID(7)} de Ana`);
+  said(wrong, /escribiste «Ana», pero por el ID la cuenta es de Pepe Ríos/);
+  assert.equal(wrong.chat().flow.step, "confirmar");
+  const right = bot(draft("Pepe"));
+  await right.type(`asigna 50 usd a la cuenta ${ID(7)} de Pepe`);
+  assert.ok(!right.chat().messages.some((m) => /Ojo/.test(m.text)));
+});
+
+test("recuperar y desvincular varias de distintos clientes en un solo pedido", async () => {
+  const r = bot({ prepare: (body) => ({ action: view({ kind: body.kind, clienteName: CLIENTES[body.clienteId].name }) }) });
+  await r.type(`recupera todo el saldo de estas cuentas baneadas ${ID(1)} ${ID(7)}`);
+  assert.deepEqual(r.sent("prepare").map((p) => [p.kind, p.clienteId, p.fromAdvertiserId]), [["recuperar", ANA, ID(1)], ["recuperar", PEPE, ID(7)]]);
+  const summary = r.chat().messages.find((m) => m.type === "resumen").action;
+  assert.equal(summary.amountCents, 10000);
+  assert.ok(summary.summary.rows.some((x) => x.value === "2 clientes"));
+  const d = bot();
+  await d.type(`desvincula las cuentas ${ID(1)} y ${ID(2)}`);
+  assert.equal(store_field(d), "motivo");
+  await d.type("ya no las usa");
+  assert.deepEqual(d.sent("prepare").map((p) => [p.fromAdvertiserId, p.reason]), [[ID(1), "ya no las usa"], [ID(2), "ya no las usa"]]);
+  // Corregir el motivo conserva las cuentas; corregir las cuentas vuelve a preguntarlas.
+  await d.store.send({ label: "x", order: "campo:motivo" });
+  await d.type("se fue");
+  assert.equal(d.sent("prepare").length, 4);
+  await d.store.send({ label: "x", order: "campo:cliente" });
+  assert.equal(d.chat().flow.batch, null);
+  assert.deepEqual(Object.keys(d.chat().flow.values), ["motivo"]);
 });

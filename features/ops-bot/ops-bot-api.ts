@@ -16,6 +16,17 @@ export type ClienteInfo = {
   }>;
 };
 
+/** Una cuenta y su dueño, encontrada por su ID o su nombre. */
+export type AccountHit = {
+  advertiserId: string;
+  name: string;
+  bmBucket: string | null;
+  clienteId: string | null;
+  clienteName: string | null;
+  /** Está en nuestros BM. */
+  ours: boolean;
+};
+
 export type FreeAccounts = {
   accounts: Array<{ advertiserId: string; name: string; bmBucket: string }>;
   failed: string[];

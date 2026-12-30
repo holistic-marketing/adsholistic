@@ -5,10 +5,12 @@ import { reclaimSuspendedOnRequest } from "@/lib/payments/auto-reclaim-banned.se
 import { reclaimFromAdAccountWithTikTok } from "@/lib/payments/reclaim-with-tiktok.server";
 import {
   ensureAdAccountRow,
+  findAccountOwner,
   giveFreeAccount,
   linkAccount,
   loadBotCliente,
   renameAccount,
+  renameLooseAccount,
   requireAccount,
   unlinkAccount,
   type BotCliente,
@@ -92,6 +94,15 @@ export async function executeBotAction(action: {
   approver: BotActor;
 }): Promise<{ result: BotResult; amountCents: number | null; internal?: Record<string, unknown> }> {
   const { input, voucher, link } = action.payload;
+  if (input.kind === "renombrar" && !input.clienteId) {
+    const owner = await findAccountOwner(input.fromAdvertiserId!);
+    if (owner) throw new BotError(`Esa cuenta ahora es de ${owner.name}. Empieza de nuevo.`, 409);
+    const notes = await renameLooseAccount(input.fromAdvertiserId!, input.newName!);
+    return {
+      amountCents: null,
+      result: { message: `TikTok recibió el nombre nuevo: «${input.newName}».`, steps: [], notes },
+    };
+  }
   // Todo se vuelve a leer: entre preparar y confirmar pudo cambiar el dueño o el saldo.
   const cliente = await loadBotCliente(input.clienteId);
   const target = input.targetClienteId ? await loadBotCliente(input.targetClienteId) : null;
