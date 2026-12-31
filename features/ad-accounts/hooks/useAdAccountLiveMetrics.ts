@@ -24,7 +24,7 @@ export type AdAccountLiveMetricsClient = {
   isUnlimitedBudget?: boolean;
 };
 
-/** Saldo que se puede sacar o transferir: cash + crédito (el crédito regresa a la BM). */
+/** Saldo que se puede sacar o transferir: cash + crédito (la BM lo repone con cash). */
 export function movableBalanceUsd(
   metric: Pick<AdAccountLiveMetricsClient, "balanceUsd" | "displayBalanceUsd"> | undefined,
 ): number | null | undefined {

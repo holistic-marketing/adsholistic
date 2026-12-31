@@ -454,24 +454,8 @@ async function settleReactivated(result: AutoReclaimRunResult): Promise<void> {
         });
         clawed = claw;
       }
-      const creditClaw = Math.min(pending - clawed, held.credit);
-      if (creditClaw >= MIN_RECLAIM_CENTS) {
-        try {
-          await transferBcFundsToAdvertiser({
-            organizationId: account.organization_id,
-            bcId: facts.bcId,
-            advertiserId: facts.advertiserId,
-            cashAmount: usdCentsToTikTokCashAmount(creditClaw),
-            requestId: `bc:ban-clawback:${account.id}:${state.advanced_at ?? "x"}:${creditClaw}:credit`,
-            transferType: "REFUND",
-            fromCredit: true,
-          });
-          clawed += creditClaw;
-        } catch (err) {
-          console.warn("[auto-reclaim] credit clawback failed", account.id, err);
-        }
-      }
-      // Si el crédito tampoco volvió a la BM, al reactivarse la cuenta vuelve a ser
+      // Lo adelantado que NO volvió como cash a la BM es crédito gratis de TikTok
+      // (no se puede sacar de la cuenta). Al reactivarse el crédito vuelve a ser
       // gastable: se revierte el adelanto en la cartera para no duplicar el saldo.
       const stillPending = pending - clawed;
       let creditReversedCents = 0;
