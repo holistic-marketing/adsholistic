@@ -31,6 +31,7 @@ import {
   assertTikTokCashMatchesCents,
   usdCentsToTikTokCashAmount,
 } from "@/lib/payments/tiktok-transfer-amount";
+import { mustRechargeWithCash } from "@/lib/payments/credit-left-behind.server";
 import { assertTikTokMinTopUp } from "@/lib/payments/tiktok-min-topup";
 import {
   createPaymentIntentRecord,
@@ -525,7 +526,7 @@ export async function allocateWithOptionalTikTokFunding(
           cashAmount,
           requestId: transferRequestId ?? `bc:${idempotencyKey}`,
           transferType: "RECHARGE",
-          cashOnly: input.cashOnly,
+          cashOnly: input.cashOnly || (await mustRechargeWithCash(input.organizationId)),
         });
         tiktokRequestId = transfer.tiktokRequestId;
         tiktokFundingSource = transfer.fundingSource;

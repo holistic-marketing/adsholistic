@@ -11,6 +11,11 @@ import {
   isTikTokBcFundingEnabled,
   transferBcFundsToAdvertiser,
 } from "@/lib/integrations/tiktok/bc-finance.server";
+import { SUSPENDED_REFUND_MESSAGE } from "@/lib/integrations/tiktok/suspended-refund";
+import {
+  creditLeftBehindCents,
+  recordCreditLeftBehind,
+} from "@/lib/payments/credit-left-behind.server";
 import { TikTokTransferOutCappedError } from "@/lib/integrations/tiktok/transfer-out-cap";
 import { resolveFundingBcForAdvertiser } from "@/lib/payments/resolve-funding-bc.server";
 import {
@@ -145,8 +150,8 @@ async function creditWalletForExistingTikTokBalance(input: {
  * Caso típico: cuenta BM200 baneada con cash sin gastar.
  *
  * BM 200/300: REFUND cash advertiser → BC, luego ledger refund. Si no alcanza el cash,
- * regresa a la BM el crédito de TikTok con que se recargó; al cliente se le repone en
- * cartera y la BM pone cash en la cuenta destino.
+ * el resto es crédito de TikTok, que no se puede sacar: se queda en la cuenta y la BM le
+ * repone cash al cliente (decidido por gerencia 2026-12-31).
  * BM 10/30: baja presupuesto (best-effort) + ledger refund.
  */
 export async function reclaimFromAdAccountWithTikTok(
@@ -255,7 +260,7 @@ export async function reclaimFromAdAccountWithTikTok(
 
   let reclaimCents = requested;
   let tiktokCashUsd: number | null = null;
-  let creditReturnedCents = 0;
+  let creditCoveredCents = 0;
   let tiktokRequestId: string | null = null;
   let path: ReclaimFromAdAccountResult["path"] = "ledger_only";
   let tiktokAttempted = false;
@@ -302,11 +307,17 @@ export async function reclaimFromAdAccountWithTikTok(
         : null;
       const cashCents = usdToCents(spendableUsd);
       // El crédito solo respalda lo que el cliente pagó (ledger), nunca un excedente.
+      // Tampoco el que ya se le devolvió antes: sigue en la cuenta, pero ya no es suyo.
+      const liveCreditCents =
+        snapshot && !shared ? usdToCents(creditUsdFromFinanceSnapshot(snapshot)) : 0;
       const creditCents =
-        snapshot && !shared
-          ? Math.min(
-              usdToCents(creditUsdFromFinanceSnapshot(snapshot)),
-              Math.max(0, holisticAvailable - cashCents),
+        liveCreditCents > 0
+          ? Math.max(
+              0,
+              Math.min(
+                liveCreditCents - (await creditLeftBehindCents(account.id)),
+                holisticAvailable - cashCents,
+              ),
             )
           : 0;
       const spendableCents = cashCents + creditCents;
@@ -348,7 +359,7 @@ export async function reclaimFromAdAccountWithTikTok(
         tiktokRequestId = decreased.tiktokRequestId;
         path = "budget_decrease";
       } else {
-        const refund = (cents: number, requestId: string, fromCredit: boolean) =>
+        const refund = (cents: number, requestId: string) =>
           transferBcFundsToAdvertiser({
             organizationId: input.organizationId,
             bcId,
@@ -356,15 +367,18 @@ export async function reclaimFromAdAccountWithTikTok(
             cashAmount: usdCentsToTikTokCashAmount(cents),
             requestId,
             transferType: "REFUND",
-            fromCredit,
           });
-        /** Saca una parte y devuelve cuánto salió; minCents = menos que eso, no se saca. */
-        const takeOut = async (cents: number, fromCredit: boolean, minCents: number) => {
-          const requestId = `bc:reclaim:${idempotencyKey}${fromCredit ? ":credit" : ""}`;
+        // Primero el cash de la cuenta; el crédito solo cubre lo que falte.
+        const creditPart = snapshot ? Math.max(0, reclaimCents - cashCents) : 0;
+        let cashPart = reclaimCents - creditPart;
+        // Suspendida: el crédito se adelanta aparte, solo al pedirlo y con topes.
+        if (creditPart > 0 && account.status === "disabled") {
+          throw new Error(SUSPENDED_REFUND_MESSAGE);
+        }
+        if (cashPart > 0) {
+          let transfer: Awaited<ReturnType<typeof refund>>;
           try {
-            const done = await refund(cents, requestId, fromCredit);
-            tiktokRequestId = done.tiktokRequestId;
-            return cents;
+            transfer = await refund(cashPart, `bc:reclaim:${idempotencyKey}`);
           } catch (refundErr) {
             // Cuenta publicando: TikTok retiene una parte para los anuncios en curso
             // y dice cuánto sí deja sacar. Se saca ese máximo (una sola vez).
@@ -372,53 +386,37 @@ export async function reclaimFromAdAccountWithTikTok(
               refundErr instanceof TikTokTransferOutCappedError
                 ? refundErr.maxTransferableCents
                 : 0;
-            if (capCents <= 0 || capCents >= cents) throw refundErr;
-            if (capCents < minCents) throw new TikTokMinTopUpError(capCents);
+            if (capCents <= 0 || capCents >= cashPart) throw refundErr;
+            if (capCents + creditPart < minAmountCents) {
+              throw new TikTokMinTopUpError(capCents + creditPart);
+            }
             console.warn("[payments/reclaim] tiktok_capped_retry", {
               adAccountId: account.id,
-              requestedCents: cents,
+              requestedCents: cashPart,
               capCents,
-              fromCredit,
             });
-            const done = await refund(capCents, `${requestId}:cap${capCents}`, fromCredit);
-            tiktokRequestId = done.tiktokRequestId;
-            return capCents;
+            cashPart = capCents;
+            transfer = await refund(cashPart, `bc:reclaim:${idempotencyKey}:cap${capCents}`);
           }
-        };
-
-        // Primero el cash; el crédito solo cubre lo que falte. Se saca antes el crédito
-        // porque es lo que TikTok podría rechazar: si falla, aún no se movió nada.
-        const creditPart = snapshot ? Math.max(0, reclaimCents - cashCents) : 0;
-        const cashPart = reclaimCents - creditPart;
+          tiktokRequestId = transfer.tiktokRequestId;
+        }
         if (creditPart > 0) {
           try {
-            creditReturnedCents = await takeOut(creditPart, true, minAmountCents - cashPart);
-          } catch (creditErr) {
-            if (cashPart <= 0 || cashPart < minAmountCents) throw creditErr;
-            console.warn("[payments/reclaim] credit_not_returned_cash_only", {
+            await recordCreditLeftBehind({
+              organizationId: input.organizationId,
               adAccountId: account.id,
-              creditPart,
-              cashPart,
-              message: creditErr instanceof Error ? creditErr.message : String(creditErr),
+              cents: creditPart,
+              requestedBy: input.requestedBy,
+              idempotencyKey,
             });
+            creditCoveredCents = creditPart;
+          } catch (recordErr) {
+            // El cash ya salió de TikTok: se acredita solo esa parte.
+            if (cashPart <= 0) throw recordErr;
+            console.error("[payments/reclaim] credit_not_recorded", account.id, recordErr);
           }
         }
-        let cashReturnedCents = 0;
-        if (cashPart > 0) {
-          try {
-            cashReturnedCents = await takeOut(cashPart, false, minAmountCents - creditReturnedCents);
-          } catch (cashErr) {
-            // El crédito ya volvió a la BM: hay que acreditarlo aunque el cash no salga.
-            if (creditReturnedCents <= 0) throw cashErr;
-            console.warn("[payments/reclaim] cash_not_returned_credit_only", {
-              adAccountId: account.id,
-              cashPart,
-              creditReturnedCents,
-              message: cashErr instanceof Error ? cashErr.message : String(cashErr),
-            });
-          }
-        }
-        reclaimCents = creditReturnedCents + cashReturnedCents;
+        reclaimCents = cashPart + creditCoveredCents;
         path = "cash_deduct";
       }
     } catch (err) {
@@ -477,7 +475,7 @@ export async function reclaimFromAdAccountWithTikTok(
         tiktok_advertiser_id: advertiserId || null,
         tiktok_api_request_id: tiktokRequestId,
         tiktok_cash_usd_before: tiktokCashUsd,
-        tiktok_credit_returned_cents: creditReturnedCents,
+        tiktok_credit_covered_cents: creditCoveredCents,
         account_status: account.status,
         bm_bucket: bmBucket,
         imported_tiktok_cents: importCents,
@@ -509,7 +507,7 @@ export async function reclaimFromAdAccountWithTikTok(
     reclaimCents,
     ledgerRefundCents,
     importCents,
-    creditReturnedCents,
+    creditCoveredCents,
     path,
     journalId,
     tiktokRequestId,
