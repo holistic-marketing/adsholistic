@@ -8,7 +8,7 @@ import {
   summarizePaymentAccounts,
   type PaymentAccountSortKey,
 } from "@/lib/sort/payment-accounts";
-import { useAdAccountLiveMetrics } from "@/features/ad-accounts/hooks/useAdAccountLiveMetrics";
+import { movableBalanceUsd, useAdAccountLiveMetrics } from "@/features/ad-accounts/hooks/useAdAccountLiveMetrics";
 import { isTikTokBudgetCupoBalance } from "@/features/ad-accounts/lib/classify-tiktok-live-balance";
 import { formatMoney } from "@/lib/format-money";
 import { PaymentToolbar } from "./PaymentToolbar.client";
@@ -224,7 +224,7 @@ export function PaymentsAssignmentPanel({
           onReclaim={(account) => {
             // El saldo en vivo de TikTok manda: la base puede tenerlo en 0 en una cuenta suspendida.
             const id = account.externalAccountId?.trim();
-            const live = id ? metricsByAdvertiser[id]?.balanceUsd : null;
+            const live = id ? movableBalanceUsd(metricsByAdvertiser[id]) : null;
             setReclaimAccount(
               live != null && live > 0.005 ? { ...account, balance: live } : account,
             );

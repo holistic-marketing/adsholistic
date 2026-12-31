@@ -11,7 +11,7 @@ import { apiClient, ApiClientError } from "@/lib/api/api-client.client";
 import { useAppFormatter } from "@/lib/i18n/use-app-formatter";
 import { PaymentsEmptyState } from "./PaymentsEmptyState";
 import { PaymentsAccountBalanceCell } from "./PaymentsAccountBalanceCell.client";
-import type { AdAccountLiveMetricsClient } from "@/features/ad-accounts/hooks/useAdAccountLiveMetrics";
+import { movableBalanceUsd, type AdAccountLiveMetricsClient } from "@/features/ad-accounts/hooks/useAdAccountLiveMetrics";
 import type { AdAccountStatus } from "@/types/ad-account";
 import type { PaymentAccountAllocation } from "@/types/payment";
 import { appealIsOpen, type AppealStatus } from "@/lib/appeals/account-appeals.shared";
@@ -191,7 +191,7 @@ export function PaymentsTable({
 
   function liveBalanceOf(account: PaymentAccountAllocation): number | null | undefined {
     const id = account.externalAccountId?.trim();
-    return id ? liveMetricsByAdvertiser?.[id]?.balanceUsd : undefined;
+    return id ? movableBalanceUsd(liveMetricsByAdvertiser?.[id]) : undefined;
   }
 
   function runReclaim(account: PaymentAccountAllocation) {
@@ -262,7 +262,7 @@ export function PaymentsTable({
   function renderMobileActions(account: PaymentAccountAllocation) {
     const advertiserId = account.externalAccountId?.trim();
     const liveUsd = advertiserId
-      ? liveMetricsByAdvertiser?.[advertiserId]?.balanceUsd
+      ? movableBalanceUsd(liveMetricsByAdvertiser?.[advertiserId])
       : undefined;
     const reclaimable = isReclaimableSuspended(account, liveUsd);
     const transferable = hasTransferableBalance(account, liveUsd) && Boolean(onTransfer);
@@ -328,7 +328,7 @@ export function PaymentsTable({
   function renderActions(account: PaymentAccountAllocation) {
     const advertiserId = account.externalAccountId?.trim();
     const liveUsd = advertiserId
-      ? liveMetricsByAdvertiser?.[advertiserId]?.balanceUsd
+      ? movableBalanceUsd(liveMetricsByAdvertiser?.[advertiserId])
       : undefined;
     const reclaimable = isReclaimableSuspended(account, liveUsd);
     const transferable = hasTransferableBalance(account, liveUsd);

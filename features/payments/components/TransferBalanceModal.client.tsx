@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/Input";
 import { Note, PropList, ToneBadge } from "@/components/ui/PanelKit";
 import { apiClient, ApiClientError } from "@/lib/api/api-client.client";
 import { useAppFormatter } from "@/lib/i18n/use-app-formatter";
-import type { AdAccountLiveMetricsClient } from "@/features/ad-accounts/hooks/useAdAccountLiveMetrics";
+import { movableBalanceUsd, type AdAccountLiveMetricsClient } from "@/features/ad-accounts/hooks/useAdAccountLiveMetrics";
 import {
   isCashTransferBmBucket,
   parseBmBucketFromLabel,
@@ -113,9 +113,9 @@ function TransferBalanceModalBody({
   );
 
   // Máximo transferible: se recalcula en cada render (validación siempre al día).
-  const sourceLiveUsd =
-    liveMetricsByAdvertiser?.[sourceAccount.externalAccountId?.trim() ?? ""]
-      ?.balanceUsd;
+  const sourceLiveUsd = movableBalanceUsd(
+    liveMetricsByAdvertiser?.[sourceAccount.externalAccountId?.trim() ?? ""],
+  );
   const holisticUsd = Number(sourceAccount.balance) || 0;
   const hasLive = sourceLiveUsd != null && Number.isFinite(sourceLiveUsd);
   const liveUsd = hasLive ? Number(sourceLiveUsd) : holisticUsd;
@@ -305,10 +305,11 @@ function TransferBalanceModalBody({
               onChange={(e) => setToAccountId(e.target.value)}
             >
               {destinationOptions.map((account) => {
-                const destLive =
+                const destLive = movableBalanceUsd(
                   liveMetricsByAdvertiser?.[
                     account.externalAccountId?.trim() ?? ""
-                  ]?.balanceUsd;
+                  ],
+                );
                 return (
                   <option key={account.id} value={account.id}>
                     {account.name}

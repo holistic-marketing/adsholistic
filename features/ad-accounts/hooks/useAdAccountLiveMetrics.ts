@@ -9,7 +9,7 @@ export type AdAccountLiveMetricsClient = {
   accountName: string;
   bmBucket: string | null;
   balanceUsd: number | null;
-  /** Solo para mostrar (incluye crédito). Para mover saldo usar balanceUsd. */
+  /** Incluye el crédito de TikTok. */
   displayBalanceUsd?: number | null;
   spendTodayUsd: number | null;
   fetchedAt: string;
@@ -23,6 +23,13 @@ export type AdAccountLiveMetricsClient = {
   showBudgetLimit?: boolean;
   isUnlimitedBudget?: boolean;
 };
+
+/** Saldo que se puede sacar o transferir: cash + crédito (el crédito regresa a la BM). */
+export function movableBalanceUsd(
+  metric: Pick<AdAccountLiveMetricsClient, "balanceUsd" | "displayBalanceUsd"> | undefined,
+): number | null | undefined {
+  return metric?.displayBalanceUsd ?? metric?.balanceUsd;
+}
 
 const POLL_MS = 45_000;
 

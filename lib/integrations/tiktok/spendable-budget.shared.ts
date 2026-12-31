@@ -141,6 +141,26 @@ export function spendableUsdFromFinanceSnapshot(input: {
   });
 }
 
+/**
+ * Crédito de TikTok (grant) que se puede regresar a la BM. Solo cuentas NON_SHARED (BM200/300).
+ * Con anuncios activos TikTok retiene una parte: transferableAmount es el total que deja sacar.
+ */
+export function creditUsdFromFinanceSnapshot(input: {
+  paymentPortfolioType: string | null;
+  cashBalance: number | null;
+  validCashBalance?: number | null;
+  grantBalance?: number | null;
+  validGrantBalance?: number | null;
+  transferableAmount?: number | null;
+}): number {
+  if (String(input.paymentPortfolioType ?? "").trim().toUpperCase() !== "NON_SHARED") return 0;
+  const credit = Math.max(0, input.validGrantBalance ?? input.grantBalance ?? 0);
+  // 0 también llega en cuentas suspendidas: ahí decide la respuesta de TikTok al sacar.
+  if (!input.transferableAmount || input.transferableAmount <= 0) return credit;
+  const cash = Math.max(0, input.validCashBalance ?? input.cashBalance ?? 0);
+  return Math.min(credit, Math.max(0, input.transferableAmount - cash));
+}
+
 export function usdToCents(usd: number | null | undefined): number {
   if (usd == null || !Number.isFinite(usd) || usd <= 0) return 0;
   return Math.max(0, Math.round(usd * 100));
