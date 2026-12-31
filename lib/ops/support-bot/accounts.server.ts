@@ -15,7 +15,11 @@ import {
   resolveTikTokFinanceAccessToken,
 } from "@/lib/integrations/tiktok/bc-finance.server";
 import { tiktokRequest } from "@/lib/integrations/tiktok/http.server";
-import { spendableUsdFromFinanceSnapshot, usdToCents } from "@/lib/integrations/tiktok/spendable-budget.shared";
+import {
+  creditUsdFromFinanceSnapshot,
+  spendableUsdFromFinanceSnapshot,
+  usdToCents,
+} from "@/lib/integrations/tiktok/spendable-budget.shared";
 import { getAdAccountLedgerBalances, getWalletLedgerBalance } from "@/lib/ledger/ledger.server";
 import { isStaffBlockedAdAccount, isStaffBlockedHecomCliente } from "@/lib/payments/staff-block.server";
 import { isRecord } from "@/lib/records";
@@ -148,7 +152,9 @@ export async function readLiveAccount(
     });
     if (!snapshot) return null;
     return {
-      spendableCents: usdToCents(spendableUsdFromFinanceSnapshot(snapshot)),
+      spendableCents: usdToCents(
+        (spendableUsdFromFinanceSnapshot(snapshot) ?? 0) + creditUsdFromFinanceSnapshot(snapshot),
+      ),
       spentCents: usdToCents(snapshot.budgetCost),
       unlimited:
         String(snapshot.budgetMode).toUpperCase() === "UNLIMITED" &&

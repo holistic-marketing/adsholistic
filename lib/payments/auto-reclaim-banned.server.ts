@@ -285,15 +285,21 @@ async function loadAccountFacts(account: Candidate): Promise<AccountFacts | null
   return { bcId, advertiserId, hecomClienteId };
 }
 
-async function tiktokCashCents(account: Candidate, facts: AccountFacts): Promise<number | null> {
+async function tiktokBalanceCents(
+  account: Candidate,
+  facts: AccountFacts,
+): Promise<{ cash: number; credit: number } | null> {
   const snap = await getAdvertiserBudgetSnapshot({
     bcId: facts.bcId,
     advertiserId: facts.advertiserId,
     organizationId: account.organization_id,
   });
   if (!snap) return null;
-  const usdValue = snap.validCashBalance ?? snap.cashBalance ?? 0;
-  return Math.max(0, Math.round(usdValue * 100));
+  const cents = (value: number) => Math.max(0, Math.round(value * 100));
+  return {
+    cash: cents(snap.validCashBalance ?? snap.cashBalance ?? 0),
+    credit: cents(snap.validGrantBalance ?? snap.grantBalance ?? 0),
+  };
 }
 
 /**
@@ -310,15 +316,17 @@ async function advanceFromBm(
     if (prev?.status === "legacy_skip") return null;
     const facts = await loadAccountFacts(account);
     if (!facts) return null;
-    const cash = await tiktokCashCents(account, facts);
-    if (cash == null) return null; // sin lectura de TikTok no se adelanta nada
+    const held = await tiktokBalanceCents(account, facts);
+    if (held == null) return null; // sin lectura de TikTok no se adelanta nada
+    // Recargada con cash o con crédito de TikTok: el cliente pagó igual.
+    const heldCents = held.cash + held.credit;
     // Lo ya adelantado sigue en TikTok: cuenta para el tope y no respalda otro adelanto.
     const pending = Math.max(0, (prev?.advanced_cents ?? 0) - (prev?.clawed_back_cents ?? 0));
     const room = ADVANCE_DAILY_CAP_CENTS - (await advancedLast24hCents());
     const advance = Math.min(
       input.requestedCents,
       account.available_cents,
-      cash - pending,
+      heldCents - pending,
       ADVANCE_CAP_CENTS - pending,
       room,
     );
@@ -350,7 +358,8 @@ async function advanceFromBm(
       cents: done.amountCents,
       journal_id: done.journalId,
       requested_by: input.requestedBy,
-      tiktok_cash_cents: cash,
+      tiktok_cash_cents: held.cash,
+      tiktok_credit_cents: held.credit,
       cap_cents: ADVANCE_CAP_CENTS,
       remainder_cents: Math.max(0, account.available_cents - done.amountCents),
     });
@@ -429,10 +438,10 @@ async function settleReactivated(result: AutoReclaimRunResult): Promise<void> {
     try {
       const facts = await loadAccountFacts(account);
       if (!facts) throw new Error("Falta bc_id o advertiser_id para devolver el saldo a la BM.");
-      const cash = await tiktokCashCents(account, facts);
-      if (cash == null) throw new Error("No se pudo leer el saldo de TikTok.");
+      const held = await tiktokBalanceCents(account, facts);
+      if (held == null) throw new Error("No se pudo leer el saldo de TikTok.");
       const pending = Math.max(0, (state.advanced_cents ?? 0) - (state.clawed_back_cents ?? 0));
-      const claw = Math.min(pending, cash);
+      const claw = Math.min(pending, held.cash);
       let clawed = 0;
       if (claw >= MIN_RECLAIM_CENTS) {
         await transferBcFundsToAdvertiser({
@@ -445,8 +454,24 @@ async function settleReactivated(result: AutoReclaimRunResult): Promise<void> {
         });
         clawed = claw;
       }
-      // Lo adelantado que NO volvió como cash a la BM es crédito gratis de TikTok
-      // (no se puede sacar de la cuenta). Al reactivarse el crédito vuelve a ser
+      const creditClaw = Math.min(pending - clawed, held.credit);
+      if (creditClaw >= MIN_RECLAIM_CENTS) {
+        try {
+          await transferBcFundsToAdvertiser({
+            organizationId: account.organization_id,
+            bcId: facts.bcId,
+            advertiserId: facts.advertiserId,
+            cashAmount: usdCentsToTikTokCashAmount(creditClaw),
+            requestId: `bc:ban-clawback:${account.id}:${state.advanced_at ?? "x"}:${creditClaw}:credit`,
+            transferType: "REFUND",
+            fromCredit: true,
+          });
+          clawed += creditClaw;
+        } catch (err) {
+          console.warn("[auto-reclaim] credit clawback failed", account.id, err);
+        }
+      }
+      // Si el crédito tampoco volvió a la BM, al reactivarse la cuenta vuelve a ser
       // gastable: se revierte el adelanto en la cartera para no duplicar el saldo.
       const stillPending = pending - clawed;
       let creditReversedCents = 0;
@@ -476,7 +501,8 @@ async function settleReactivated(result: AutoReclaimRunResult): Promise<void> {
         cents: clawed,
         credit_reversed_cents: creditReversedCents,
         advanced_cents: state.advanced_cents ?? 0,
-        tiktok_cash_cents: cash,
+        tiktok_cash_cents: held.cash,
+        tiktok_credit_cents: held.credit,
       });
       if (clawed > 0) {
         const notice = await draftBanNotice("clawback", { account: account.name, amount: usd(clawed) });

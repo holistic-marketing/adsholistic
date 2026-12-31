@@ -31,6 +31,8 @@ export interface TikTokBcTransferInput {
   organizationId?: string;
   /** true: fondear solo con cash (el destino queda retirable/transferible). */
   cashOnly?: boolean;
+  /** Solo REFUND: regresar a la BM crédito (grant) de la cuenta en vez de cash. */
+  fromCredit?: boolean;
 }
 
 export interface TikTokBcTransferResult {
@@ -454,7 +456,8 @@ export async function transferBcFundsToAdvertiser(
   });
 
   // REFUND: cash sale del advertiser → BC. No exige cash disponible en el BM.
-  let fundingSource: TikTokBcFundingSource = "cash";
+  let fundingSource: TikTokBcFundingSource =
+    transferType === "REFUND" && input.fromCredit ? "grant" : "cash";
   let fundingAvailable: number = Infinity;
 
   if (transferType !== "REFUND") {
@@ -550,7 +553,9 @@ export async function transferBcFundsToAdvertiser(
   let { res: response, parsed: json } = await postTransfer();
 
   // Si el crédito falla (ej. 40002) no se movió nada: reintenta con cash del BM.
+  // Al sacar (REFUND) no: quien llama decide cuánto sale de cada saldo.
   if (
+    transferType === "RECHARGE" &&
     fundingSource === "grant" &&
     (!response.ok || (json.code !== undefined && json.code !== 0))
   ) {
@@ -793,6 +798,10 @@ export interface TikTokAdvertiserBudgetSnapshot {
   accountBalance: number | null;
   cashBalance: number | null;
   validCashBalance: number | null;
+  grantBalance: number | null;
+  validGrantBalance: number | null;
+  /** Total (cash + crédito) que TikTok deja sacar ahora. */
+  transferableAmount: number | null;
   paymentPortfolioType: string | null;
 }
 
@@ -827,6 +836,9 @@ export async function getAdvertiserBudgetSnapshot(input: {
       account_balance?: number | string;
       cash_balance?: number | string;
       valid_cash_balance?: number | string;
+      grant_balance?: number | string;
+      valid_grant_balance?: number | string;
+      transferable_amount?: number | string;
       payment_portfolio_type?: string;
     }>;
     advertiser_account_list?: Array<{
@@ -838,6 +850,9 @@ export async function getAdvertiserBudgetSnapshot(input: {
       account_balance?: number | string;
       cash_balance?: number | string;
       valid_cash_balance?: number | string;
+      grant_balance?: number | string;
+      valid_grant_balance?: number | string;
+      transferable_amount?: number | string;
       payment_portfolio_type?: string;
     }>;
   }>;
@@ -883,6 +898,9 @@ export async function getAdvertiserBudgetSnapshot(input: {
     accountBalance: numOrNull(row.account_balance),
     cashBalance: numOrNull(row.cash_balance),
     validCashBalance: numOrNull(row.valid_cash_balance),
+    grantBalance: numOrNull(row.grant_balance),
+    validGrantBalance: numOrNull(row.valid_grant_balance),
+    transferableAmount: numOrNull(row.transferable_amount),
     paymentPortfolioType: row.payment_portfolio_type
       ? String(row.payment_portfolio_type)
       : null,
